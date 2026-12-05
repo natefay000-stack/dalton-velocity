@@ -5,6 +5,8 @@ extends CanvasLayer
 signal resumed
 signal time_chosen(hour: float)
 signal map_chosen(path: String)
+signal draw_distance_chosen(factor: float)
+signal shadows_toggled(on: bool)
 
 var open := false
 var _root: Control
@@ -49,6 +51,22 @@ func _ready() -> void:
 		b.text = t[0]
 		b.pressed.connect(func() -> void: time_chosen.emit(t[1]))
 		times.add_child(b)
+	var gfx := HBoxContainer.new()
+	gfx.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(gfx)
+	var gl := Label.new()
+	gl.text = "Draw distance "
+	gfx.add_child(gl)
+	for t in [["Near", 0.6], ["Normal", 1.0], ["Far", 1.8]]:
+		var b := Button.new()
+		b.text = t[0]
+		b.pressed.connect(func() -> void: draw_distance_chosen.emit(t[1]))
+		gfx.add_child(b)
+	var sh := CheckButton.new()
+	sh.text = "Shadows"
+	sh.button_pressed = true
+	sh.toggled.connect(func(on: bool) -> void: shadows_toggled.emit(on))
+	gfx.add_child(sh)
 	var maps_label := Label.new()
 	maps_label.text = "Travel"
 	maps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

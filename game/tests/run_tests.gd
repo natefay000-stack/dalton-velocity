@@ -76,8 +76,8 @@ func test_sample_parse() -> void:
 	check(b.stats["buildings"] == 127, "120 houses + 7 L-shaped blocks (got %d)" % b.stats["buildings"])
 	check(b.stats["areas"] == 3, "park + pond + pool (got %d)" % b.stats["areas"])
 	check(b.stats["skipped"] == 0, "nothing skipped")
-	check(root.has_node("Buildings/Mesh") and root.has_node("Roads") and root.has_node("Ground"), "scene nodes built")
-	var faces: PackedVector3Array = (root.get_node("Buildings/CollisionShape3D") as CollisionShape3D).shape.get_faces()
+	check(root.has_node("Buildings") and root.get_node("Buildings").get_child_count() > 4 and root.has_node("Roads") and root.has_node("Ground"), "scene nodes built, buildings tiled (%d tiles)" % root.get_node("Buildings").get_child_count())
+	var faces: PackedVector3Array = MapBuilder.group_collision(root.get_node("Buildings"))
 	check(faces.size() > 1000 and faces.size() % 3 == 0, "building collision has %d tris" % (faces.size() / 3))
 	check(b.spawn_position.length() < 120.0, "spawn near map centre (%s)" % b.spawn_position)
 	root.free()
@@ -129,8 +129,7 @@ func test_multipolygon() -> void:
 	# Every face must point outward (normal away from the footprint centre,
 	# roof up) and be wound so Godot renders it from that side: clockwise
 	# front faces mean (b-a)x(c-a) points against the normal.
-	var mesh: ArrayMesh = (root.get_node("Buildings/Mesh") as MeshInstance3D).mesh
-	var arr := mesh.surface_get_arrays(0)
+	var arr := MapBuilder.group_arrays(root.get_node("Buildings"), "walls")
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var centre := Vector3.ZERO
@@ -328,7 +327,7 @@ func test_terrain() -> void:
 	check(worst < 0.01, "terrain collision matches height_at (worst %.4f m)" % worst)
 
 	# Roads draped just above the ground; buildings reach into it.
-	var road_v: PackedVector3Array = (map.get_node("Roads") as MeshInstance3D).mesh.get_faces()
+	var road_v: PackedVector3Array = MapBuilder.group_faces(map.get_node("Roads"))
 	var lo := INF
 	var hi := -INF
 	for v in road_v:
@@ -352,7 +351,7 @@ func test_terrain() -> void:
 	check(worst_tilt < 0.12, "road beds flat across the slope (worst edge difference %.2f m)" % worst_tilt)
 	check(b.stats.get("road_beds", 0) >= 40, "road beds cut (%d)" % b.stats.get("road_beds", 0))
 	var floating := 0
-	var bld: PackedVector3Array = (map.get_node("Buildings/Mesh") as MeshInstance3D).mesh.get_faces()
+	var bld: PackedVector3Array = MapBuilder.group_faces(map.get_node("Buildings"))
 	# Wall corners are the xz columns holding both a bottom and a top vertex
 	# (roof overhangs and ridges are single-height columns).
 	var col_min := {}
@@ -657,8 +656,7 @@ func test_ortho() -> void:
 	check(arrays[Mesh.ARRAY_TEX_UV] != null and arrays[Mesh.ARRAY_TEX_UV].size() == t.cols * t.rows, "terrain mesh carries photo UVs")
 	check(tmesh.surface_get_material(0).albedo_texture == o.texture, "terrain is textured with the photo")
 	# The NW house's roof takes the red from the photo.
-	var bmesh: ArrayMesh = (map.get_node("Buildings/Mesh") as MeshInstance3D).mesh
-	var roofs := bmesh.surface_get_arrays(2)  # walls, brick, roofs, ...
+	var roofs := MapBuilder.group_arrays(map.get_node("Buildings"), "roofs")
 	var rv: PackedVector3Array = roofs[Mesh.ARRAY_VERTEX]
 	var rc: PackedColorArray = roofs[Mesh.ARRAY_COLOR]
 	var red := 0
@@ -997,6 +995,22 @@ func test_gameplay() -> void:
 	var maps: Array = main.available_maps()
 	check(maps.size() >= 1 and maps[maps.size() - 1][0] == "sample", "maps listed with the sample last (%s)" % str(maps))
 	check(main.pause_menu._maps_row.get_child_count() == maps.size(), "pause menu has a travel button per map")
+	# Draw distance scales every culled instance's range; shadows toggle the sun.
+	var culled := 0
+	for gi in main.find_children("*", "GeometryInstance3D", true, false):
+		if gi.has_meta("base_range"):
+			culled += 1
+	check(culled > 20, "tiles and props carry draw ranges (%d instances)" % culled)
+	main.set_draw_distance(0.5)
+	var scaled_ok := true
+	for gi in main.find_children("*", "GeometryInstance3D", true, false):
+		if gi.has_meta("base_range") and absf(gi.visibility_range_end - gi.get_meta("base_range") * 0.5) > 0.01:
+			scaled_ok = false
+	check(scaled_ok, "draw distance setting scales the ranges")
+	main.set_draw_distance(1.0)
+	main.pause_menu.shadows_toggled.emit(false)
+	check(not main.daylight.sun.shadow_enabled, "shadows toggle off from the menu")
+	main.pause_menu.shadows_toggled.emit(true)
 	check(main._place_name("res://maps/herriman.osm") == "HERRIMAN" and main._place_name("res://maps/sample.osm") == "SAMPLE TOWN", "title card names the place")
 	# HUD banner shows the street you're on.
 	main.overlay.update(0.5, {"street": "Main Street", "clock": "10:00", "driving": true, "speed_ms": 10.0})

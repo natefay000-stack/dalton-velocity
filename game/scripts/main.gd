@@ -171,6 +171,8 @@ func _ready() -> void:
 	add_child(pause_menu)
 	pause_menu.time_chosen.connect(func(h: float) -> void: daylight.hour = h)
 	pause_menu.set_maps(available_maps(), _resolve_map_path())
+	pause_menu.draw_distance_chosen.connect(set_draw_distance)
+	pause_menu.shadows_toggled.connect(func(on: bool) -> void: daylight.sun.shadow_enabled = on)
 	pause_menu.map_chosen.connect(travel_to)
 	if map_bounds.size.x > 0.0:
 		minimap = Minimap.new()
@@ -179,6 +181,13 @@ func _ready() -> void:
 		minimap.setup(_builder, map_bounds, player, traffic, pedestrians)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	overlay.splash(_place_name(path))
+
+
+## Scale every culled instance's draw range (1.0 = the built-in ranges).
+func set_draw_distance(factor: float) -> void:
+	for gi in find_children("*", "GeometryInstance3D", true, false):
+		if gi.has_meta("base_range"):
+			gi.visibility_range_end = gi.get_meta("base_range") * factor
 
 
 ## "herriman.osm" -> "HERRIMAN"; the sample map gets a friendlier name.

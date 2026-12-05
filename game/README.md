@@ -140,6 +140,12 @@ versioned.
 Placement is seeded from the map file name, so a given map always looks the
 same.
 
+Everything is split into 128 m tiles (one mesh per category per tile, one
+MultiMesh per prop kind per tile) so the renderer frustum-culls blocks you
+are not looking at, and detail (trim, windows, paving, small props) stops
+drawing beyond a few hundred metres. Downtown builds in about 10 s on a
+laptop CPU; Herriman in about 4 s.
+
 ## Player character
 
 By default you play a procedurally built person (articulated body, clothes,
@@ -163,8 +169,9 @@ Mixamo exports (both cm/+Z and m/−Z conventions).
 
 M (Back on a pad) opens the full map; click sets a GPS waypoint, right
 click clears it, and the route is drawn on the minimap. [ / ] shift the
-time of day an hour. Esc (Start) pauses: resume, controls, jump to dawn,
-noon, dusk or night, quit. The HUD shows the street you are on when you
+time of day an hour. Esc (Start) pauses: resume, controls, draw distance
+(Near / Normal / Far), shadows on or off, jump to dawn, noon, dusk or
+night, travel to another map, quit. The HUD shows the street you are on when you
 turn onto it, your speed while driving, the clock and the distance left
 to the waypoint.
 

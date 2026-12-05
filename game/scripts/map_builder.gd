@@ -27,6 +27,15 @@ const DRIVABLE_TYPES := [
 	"primary_link", "secondary_link", "tertiary_link",
 ]
 
+## Geometry is split into square tiles so the renderer can frustum-cull
+## and distance-cull blocks you are not looking at; one mesh per category
+## per tile. Ranges are metres beyond which a category is not drawn
+## (0 = always); the pause menu scales them.
+const TILE := 128.0
+const RANGE_TRIM := 450.0
+const RANGE_WINDOWS := 900.0
+const RANGE_PAVING := 700.0
+
 const LEVEL_HEIGHT := 3.2
 const GROUND_MARGIN := 300.0
 
@@ -299,7 +308,7 @@ func build(data: OsmData, terrain: Terrain = null) -> Node3D:
 	root.add_child(_terrain.build_node() if _terrain != null else make_ground(data.bounds))
 	_attach(root, "Areas", areas, false, "ground")
 	_attach(root, "Roads", roads, false, "road")
-	_attach(root, "Paving", _paving, false, "concrete")
+	_attach(root, "Paving", _paving, false, "concrete", RANGE_PAVING)
 	_attach_water(root, water)
 	window_material = StandardMaterial3D.new()
 	window_material.vertex_color_use_as_albedo = true
@@ -308,7 +317,10 @@ func build(data: OsmData, terrain: Terrain = null) -> Node3D:
 	window_material.emission_enabled = true
 	window_material.emission = Color(1.0, 0.80, 0.55)
 	window_material.emission_energy_multiplier = 0.0
-	_attach_multi(root, "Buildings", [[buildings, "stucco", true], [_bricks, "brick", true], [_roofs, "shingle", true], [_trim, "", false], [_windows, window_material, false]])
+	_attach_multi(root, "Buildings", [
+		["walls", buildings, "stucco", true, 0.0], ["brick", _bricks, "brick", true, 0.0],
+		["roofs", _roofs, "shingle", true, 0.0], ["trim", _trim, "", false, RANGE_TRIM],
+		["windows", _windows, window_material, false, RANGE_WINDOWS]])
 	return root
 
 
@@ -1315,70 +1327,174 @@ func make_ground(bounds: Rect2) -> StaticBody3D:
 	return body
 
 
-func _attach(root: Node3D, name: String, st: SurfaceTool, collide: bool, surface: String = "") -> void:
-	var arrays := st.commit_to_arrays()
-	if arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_VERTEX].is_empty():
-		return
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, Surfaces.material(surface))
-
-	var mi := MeshInstance3D.new()
-	mi.name = name
-	mi.mesh = mesh
-	if not collide:
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(mi)
-		return
-
-	var body := StaticBody3D.new()
-	body.name = name
-	mi.name = "Mesh"
-	body.add_child(mi)
-	# Non-indexed triangle list, so the vertex array is already the face list.
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(arrays[Mesh.ARRAY_VERTEX])
-	shape.backface_collision = true
-	var cs := CollisionShape3D.new()
-	cs.name = "CollisionShape3D"
-	cs.shape = shape
-	body.add_child(cs)
-	root.add_child(body)
+func _attach(root: Node3D, name: String, st: SurfaceTool, collide: bool, surface: String = "", range_m: float = 0.0) -> void:
+	_attach_multi(root, name, [[name.to_lower(), st, surface, collide, range_m]], collide)
 
 
-## Several surfaces in one mesh (one draw call each); collision is built
-## from the surfaces flagged for it.
+## Triangle soup split by the tile of each triangle's first vertex:
+## Vector2i tile -> {vertex, normal, color, uv} packed arrays.
+static func split_by_tile(arrays: Array) -> Dictionary:
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var n = arrays[Mesh.ARRAY_NORMAL]
+	var c = arrays[Mesh.ARRAY_COLOR]
+	var uv = arrays[Mesh.ARRAY_TEX_UV]
+	var tiles := {}
+	var inv := 1.0 / TILE
+	for t in range(0, v.size(), 3):
+		var p := v[t]
+		var key := Vector2i(floori(p.x * inv), floori(p.z * inv))
+		var b: Dictionary = tiles.get(key, {})
+		if b.is_empty():
+			b = {"v": PackedVector3Array(), "n": PackedVector3Array() if n != null else null,
+				"c": PackedColorArray() if c != null else null, "uv": PackedVector2Array() if uv != null else null}
+			tiles[key] = b
+		var bv: PackedVector3Array = b["v"]
+		bv.append(v[t])
+		bv.append(v[t + 1])
+		bv.append(v[t + 2])
+		b["v"] = bv
+		if n != null:
+			var bn: PackedVector3Array = b["n"]
+			bn.append(n[t])
+			bn.append(n[t + 1])
+			bn.append(n[t + 2])
+			b["n"] = bn
+		if c != null:
+			var bc: PackedColorArray = b["c"]
+			bc.append(c[t])
+			bc.append(c[t + 1])
+			bc.append(c[t + 2])
+			b["c"] = bc
+		if uv != null:
+			var bu: PackedVector2Array = b["uv"]
+			bu.append(uv[t])
+			bu.append(uv[t + 1])
+			bu.append(uv[t + 2])
+			b["uv"] = bu
+	return tiles
+
+
+## Several named parts ([name, SurfaceTool, material or kind, collide,
+## range_m]) into one group node with a child per tile. Parts that share a
+## draw range go in one mesh (one surface each, named); collision is built
+## per tile from the parts flagged for it.
 func _attach_multi(root: Node3D, name: String, parts: Array, collide: bool = true) -> void:
-	var mesh := ArrayMesh.new()
-	var faces := PackedVector3Array()
+	var group := Node3D.new()
+	group.name = name
+	# tile -> range -> Array of [part name, material, arrays]
+	var by_tile := {}
+	var faces_by_tile := {}
 	for part in parts:
-		var arrays: Array = (part[0] as SurfaceTool).commit_to_arrays()
+		var arrays: Array = (part[1] as SurfaceTool).commit_to_arrays()
 		if arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_VERTEX].is_empty():
 			continue
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, part[1] if part[1] is Material else Surfaces.material(part[1]))
-		if part[2]:
-			faces.append_array(arrays[Mesh.ARRAY_VERTEX])
-	if mesh.get_surface_count() == 0:
+		var material: Material = part[2] if part[2] is Material else Surfaces.material(part[2])
+		var tiles := split_by_tile(arrays)
+		for key in tiles:
+			var b: Dictionary = tiles[key]
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = b["v"]
+			if b["n"] != null:
+				arr[Mesh.ARRAY_NORMAL] = b["n"]
+			if b["c"] != null:
+				arr[Mesh.ARRAY_COLOR] = b["c"]
+			if b["uv"] != null:
+				arr[Mesh.ARRAY_TEX_UV] = b["uv"]
+			if not by_tile.has(key):
+				by_tile[key] = {}
+			var ranges: Dictionary = by_tile[key]
+			var r: float = part[4]
+			if not ranges.has(r):
+				ranges[r] = []
+			ranges[r].append([part[0], material, arr])
+			if collide and part[3]:
+				if not faces_by_tile.has(key):
+					faces_by_tile[key] = PackedVector3Array()
+				var fv: PackedVector3Array = faces_by_tile[key]
+				fv.append_array(b["v"])
+				faces_by_tile[key] = fv
+	if by_tile.is_empty():
 		return
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	if not collide or faces.is_empty():
-		mi.name = name
-		root.add_child(mi)
-		return
-	var body := StaticBody3D.new()
-	body.name = name
-	mi.name = "Mesh"
-	body.add_child(mi)
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
-	shape.backface_collision = true
-	var cs := CollisionShape3D.new()
-	cs.name = "CollisionShape3D"
-	cs.shape = shape
-	body.add_child(cs)
-	root.add_child(body)
+	for key in by_tile:
+		var tile_node: Node3D
+		if faces_by_tile.has(key):
+			var body := StaticBody3D.new()
+			var shape := ConcavePolygonShape3D.new()
+			shape.set_faces(faces_by_tile[key])
+			shape.backface_collision = true
+			var cs := CollisionShape3D.new()
+			cs.name = "CollisionShape3D"
+			cs.shape = shape
+			body.add_child(cs)
+			tile_node = body
+		else:
+			tile_node = Node3D.new()
+		tile_node.name = "T%d_%d" % [key.x, key.y]
+		var ranges: Dictionary = by_tile[key]
+		for r in ranges:
+			var mesh := ArrayMesh.new()
+			var any_collide := false
+			for item in ranges[r]:
+				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, item[2])
+				var idx := mesh.get_surface_count() - 1
+				mesh.surface_set_material(idx, item[1])
+				mesh.surface_set_name(idx, item[0])
+			for part in parts:
+				if part[4] == r and part[3]:
+					any_collide = true
+			var mi := MeshInstance3D.new()
+			mi.name = "Mesh" if r == 0.0 else "Detail%d" % int(r)
+			mi.mesh = mesh
+			if r > 0.0:
+				mi.visibility_range_end = r
+				mi.visibility_range_end_margin = 20.0
+				mi.set_meta("base_range", r)
+			if not (collide and any_collide):
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			tile_node.add_child(mi)
+		group.add_child(tile_node)
+	root.add_child(group)
+
+
+## All triangles of a group's meshes (any tile), for tests and tools; with
+## `surface`, only the surfaces of that name.
+static func group_faces(group: Node, surface: String = "") -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for mi in group.find_children("*", "MeshInstance3D", true, false):
+		var mesh: ArrayMesh = mi.mesh
+		for i in mesh.get_surface_count():
+			if surface == "" or mesh.surface_get_name(i) == surface:
+				out.append_array(mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
+	return out
+
+
+## Concatenated arrays (vertex, normal, color) of one named surface across tiles.
+static func group_arrays(group: Node, surface: String) -> Array:
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+	out[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+	out[Mesh.ARRAY_COLOR] = PackedColorArray()
+	for mi in group.find_children("*", "MeshInstance3D", true, false):
+		var mesh: ArrayMesh = mi.mesh
+		for i in mesh.get_surface_count():
+			if mesh.surface_get_name(i) == surface:
+				var a := mesh.surface_get_arrays(i)
+				out[Mesh.ARRAY_VERTEX].append_array(a[Mesh.ARRAY_VERTEX])
+				if a[Mesh.ARRAY_NORMAL] != null:
+					out[Mesh.ARRAY_NORMAL].append_array(a[Mesh.ARRAY_NORMAL])
+				if a[Mesh.ARRAY_COLOR] != null:
+					out[Mesh.ARRAY_COLOR].append_array(a[Mesh.ARRAY_COLOR])
+	return out
+
+
+## Collision faces of every tile in a group.
+static func group_collision(group: Node) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for cs in group.find_children("*", "CollisionShape3D", true, false):
+		out.append_array((cs as CollisionShape3D).shape.get_faces())
+	return out
 
 
 func _attach_water(root: Node3D, st: SurfaceTool) -> void:

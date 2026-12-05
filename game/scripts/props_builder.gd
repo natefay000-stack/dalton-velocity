@@ -90,6 +90,7 @@ func build(builder: MapBuilder, ground: Callable, seed: int = 1) -> Node3D:
 			mesh = CarMesh.build_wheel(key.split(":")[1])
 		root.add_child(_multimesh(key, mesh))
 
+
 	var body := StaticBody3D.new()
 	body.name = "Collision"
 	for item in _shapes:
@@ -845,21 +846,47 @@ func _sphere(radius: float) -> SphereMesh:
 	return m
 
 
-func _multimesh(name: String, mesh: Mesh) -> MultiMeshInstance3D:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = mesh
+## Draw range (m) per prop kind; 0 = always. Small things vanish first.
+const RANGES := {"deciduous": 1200.0, "conifer": 1200.0, "scrub": 500.0, "light": 1000.0,
+	"fence": 400.0, "mailbox": 250.0, "stop": 350.0, "hoop": 300.0, "bin": 250.0,
+	"trampoline": 350.0, "porch_light": 250.0}
+
+
+## One MultiMesh per map tile for a prop kind, under a group node, so the
+## renderer culls tiles out of view or out of range.
+func _multimesh(name: String, mesh: Mesh) -> Node3D:
+	var group := Node3D.new()
+	group.name = name.replace(":", "_")
+	var kind := name.split(":")[0]
+	var range_m: float = RANGES.get(kind, 900.0)
 	var xfs: Array = instances[name]
 	var cols: Array = _colors[name]
-	mm.instance_count = xfs.size()
+	var by_tile := {}
 	for i in xfs.size():
-		mm.set_instance_transform(i, xfs[i])
-		mm.set_instance_color(i, cols[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = name.replace(":", "_")
-	mmi.multimesh = mm
-	return mmi
+		var o: Vector3 = (xfs[i] as Transform3D).origin
+		var key := Vector2i(floori(o.x / MapBuilder.TILE), floori(o.z / MapBuilder.TILE))
+		if not by_tile.has(key):
+			by_tile[key] = []
+		by_tile[key].append(i)
+	for key in by_tile:
+		var ids: Array = by_tile[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh
+		mm.instance_count = ids.size()
+		for k in ids.size():
+			mm.set_instance_transform(k, xfs[ids[k]])
+			mm.set_instance_color(k, cols[ids[k]])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "T%d_%d" % [key.x, key.y]
+		mmi.multimesh = mm
+		if range_m > 0.0:
+			mmi.visibility_range_end = range_m
+			mmi.visibility_range_end_margin = 15.0
+			mmi.set_meta("base_range", range_m)
+		group.add_child(mmi)
+	return group
 
 
 func _push(key: String, xf: Transform3D, color: Color) -> void:
