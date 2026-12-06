@@ -27,6 +27,7 @@ const GameAudio := preload("res://scripts/audio.gd")
 const PauseMenu := preload("res://scripts/pause_menu.gd")
 const Wildlife := preload("res://scripts/wildlife.gd")
 const TrafficSignals := preload("res://scripts/traffic_signals.gd")
+const Wanted := preload("res://scripts/wanted.gd")
 const Ortho := preload("res://scripts/ortho.gd")
 
 const HOME_MAPS := ["res://maps/herriman.osm", "res://maps/neighborhood.osm"]
@@ -46,6 +47,9 @@ var audio: Node
 var pause_menu: CanvasLayer
 var wildlife: Node3D = null
 var signals: Node3D = null
+var wanted: Node = null
+## Police cruisers on patrol (0 to disable the law).
+@export var police_count := 3
 ## Deer on the open ground (0 to disable).
 @export var deer_count := 18
 var in_car := false
@@ -126,6 +130,11 @@ func _ready() -> void:
 			traffic.set_night(daylight.is_night)
 		if pedestrians != null:
 			pedestrians.set_threats([traffic] if traffic != null else [])
+		wanted = Wanted.new()
+		wanted.name = "Wanted"
+		add_child(wanted)
+		wanted.setup(traffic if police_count > 0 else null, police_count)
+		wanted.busted.connect(_on_busted)
 		if deer_count > 0:
 			wildlife = Wildlife.new()
 			wildlife.name = "Wildlife"
@@ -154,7 +163,15 @@ func _ready() -> void:
 			props.knock_over(cs, impulse))
 	car.hit_pedestrian.connect(func(body: Node, vel: Vector3) -> void:
 		if pedestrians != null:
-			pedestrians.knock_down(body, vel))
+			pedestrians.knock_down(body, vel)
+		if wanted != null and vel.length() > 3.0:
+			wanted.report("hit_pedestrian", car.global_position, true))
+	car.hit_vehicle.connect(func(_body: Node, vel: Vector3, police: bool) -> void:
+		if wanted != null and vel.length() > 4.0:
+			wanted.report("hit_police" if police else "hit_car", car.global_position, police))
+	car.hit_prop.connect(func(cs: CollisionShape3D, _impulse: Vector3) -> void:
+		if wanted != null and cs.has_meta("prop") and String(cs.get_meta("prop")["key"]).begins_with("car:"):
+			wanted.report("hit_parked_car", car.global_position))
 
 	player = PlayerScript.new()
 	player.name = "Player"
@@ -197,6 +214,40 @@ func _ready() -> void:
 		minimap.setup(_builder, map_bounds, player, traffic, pedestrians)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	overlay.splash(_place_name(path))
+
+
+## Arrested: the car goes back to the spawn repaired, stars are gone.
+func _on_busted() -> void:
+	overlay.show_busted()
+	if in_car:
+		car.reset_upright(spawn_point + Vector3.UP)
+	else:
+		player.global_position = spawn_point + Vector3.UP
+		player.velocity = Vector3.ZERO
+		car.reset_upright(spawn_point + Vector3.UP + Basis(Vector3.UP, rig.yaw) * Vector3(3.0, 0.0, 0.0))
+	daylight.hour = fmod(daylight.hour + 6.0, 24.0)  # a night in the cells
+
+
+## Did the player's car just run a red light? Checked each frame while
+## driving: inside a signalised junction's approach, moving, light red.
+func _check_red_light() -> void:
+	if signals == null or wanted == null or not in_car:
+		return
+	var v: float = car.forward_speed()
+	if absf(v) < 4.0:
+		return
+	var p2 := Vector2(car.global_position.x, car.global_position.z)
+	var fwd := -car.global_basis.z
+	var heading := Vector2(fwd.x, fwd.z).normalized()
+	for key in signals.junctions:
+		var j: Dictionary = signals.junctions[key]
+		var jp: Vector2 = j["arms"][0]["p"]
+		var to := jp - p2
+		if to.length() > 14.0 or to.length() < 2.0 or to.normalized().dot(heading) < 0.7:
+			continue
+		if signals.state_for(jp, heading) == "red":
+			wanted.report("red_light", car.global_position)
+		break
 
 
 ## Scale every culled instance's draw range (1.0 = the built-in ranges).
@@ -389,6 +440,12 @@ func _process(delta: float) -> void:
 			audio.ai_honk(d)
 	if wildlife != null:
 		wildlife.set_focus(p)
+	if wanted != null:
+		var spd := absf(car.forward_speed()) if in_car else Vector2(player.velocity.x, player.velocity.z).length()
+		wanted.tick(delta, p, spd, in_car)
+		_check_red_light()
+		var dpol: float = wanted.nearest_police(p)
+		audio.siren = clampf(1.0 - dpol / 160.0, 0.0, 1.0) if wanted.stars > 0 else 0.0
 	if in_car and Input.is_action_just_pressed("horn") and pedestrians != null:
 		pedestrians.honk(car.global_position)
 	daylight.set_focus(p)
@@ -399,6 +456,7 @@ func _process(delta: float) -> void:
 		"street": minimap.nearest_street(Vector2(p.x, p.z)) if minimap != null else "",
 		"gps_m": minimap.gps_distance() if minimap != null else -1.0,
 		"damage": car.damage,
+		"stars": wanted.stars if wanted != null else 0,
 	}
 	if in_car:
 		state["hints"] = "W/S throttle/brake   A/D steer   Space handbrake   H horn   R reset   E exit   M map   Esc menu"

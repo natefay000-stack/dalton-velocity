@@ -134,6 +134,14 @@ versioned.
   stop signs, basketball hoops and parked cars come loose and tumble when
   you drive into them; pedestrians you hit go down and get up later.
   Trampolines bounce you when you walk onto them.
+- **Police and a wanted level**: cruisers patrol (3 by default,
+  `police_count`). Hitting a pedestrian or a cruiser always earns a star;
+  running a red, hitting a car or shoving a parked one earns one if a
+  cruiser is within 70 m. Stars (up to three) call in more cruisers,
+  which chase at speed with lights and siren, ignoring signals. Stay
+  110 m clear of every cruiser for 18 s and a star drops; stop next to
+  one for 2.5 s and you're busted: back to the spawn, car repaired, six
+  hours gone.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS

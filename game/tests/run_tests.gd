@@ -1055,6 +1055,7 @@ func test_gameplay() -> void:
 	main._unhandled_input(ev)
 	check(not main.in_car and player.visible, "exited car")
 	# Crashes dent the bodywork, pile up damage, and R repairs it.
+	car.repair()
 	var pristine: PackedVector3Array = car._body_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	car.take_damage(0.5, -car.global_basis.z * 12.0)
 	var dented: PackedVector3Array = car._body_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
@@ -1143,5 +1144,62 @@ func test_gameplay() -> void:
 			launched = true
 	player.on_trampoline = false
 	check(launched, "trampoline bounces the player")
+	# Police: patrols exist, crimes raise stars, cruisers chase, you can lose them or get busted.
+	var wn: Node = main.wanted
+	var trf: Node = main.traffic
+	check(wn != null and trf.police_cars().size() == 3, "three cruisers on patrol (%d)" % trf.police_cars().size())
+	check(wn.nearest_police(car.global_position) < INF and trf.chase_pos == null, "cruisers patrol with lights off")
+	wn.report("hit_parked_car", Vector3(5000, 0, 5000))
+	check(wn.stars == 0, "an unseen fender-bender goes unpunished")
+	wn.report("hit_pedestrian", car.global_position, true)
+	check(wn.stars == 1 and trf.police_cars().size() == 4, "hitting a pedestrian: one star and a cruiser called in (%d police)" % trf.police_cars().size())
+	wn.tick(0.1, car.global_position, 0.0, true)
+	check(trf.chase_pos != null, "cruisers switch to the chase")
+	var d0: float = wn.nearest_police(car.global_position)
+	for i in 1440:
+		wn.tick(1.0 / 120.0, car.global_position, 0.0, true)
+		await physics_frame
+	var d1: float = wn.nearest_police(car.global_position)
+	if not (d1 < d0 or d1 < 40.0):
+		for pc in trf.police_cars():
+			print("COP edge ", pc["edge"], " dir ", pc["dir"], " speed %.1f" % pc["speed"], " dist %.0f" % (pc["node"] as Node3D).global_position.distance_to(car.global_position), " stuck ", pc["stuck"])
+	check(d1 < d0 or d1 < 40.0, "cruisers close in (%.0f m -> %.0f m)" % [d0, d1])
+	# Red light with a witness.
+	var sig: Node3D = main.signals
+	var jkey = sig.junctions.keys()[0]
+	var j: Dictionary = sig.junctions[jkey]
+	var arm: Dictionary = j["arms"][0]
+	j["t"] = 16.0  # phase 0 red
+	sig._apply(j)
+	var outv: Vector2 = arm["out"]
+	var heading2 := -outv
+	var ap: Vector2 = arm["p"] + outv * 8.0
+	car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-heading2.x, -heading2.y)), Vector3(ap.x, car.global_position.y, ap.y))
+	car.linear_velocity = Vector3(heading2.x, 0, heading2.y) * 7.0
+	var cop0: AnimatableBody3D = trf.police_cars()[0]["node"]
+	cop0.sync_to_physics = false  # a plain teleport for the test; the sync setter ignores it otherwise
+	cop0.global_position = car.global_position + Vector3(10, 0, 0)
+	var stars_before: int = wn.stars
+	main.enter_car()
+	main._check_red_light()
+	main.exit_car()
+	cop0.sync_to_physics = true
+	check(wn.stars == stars_before + 1 and wn.log[wn.log.size() - 1] == "red_light", "running a red in front of a cruiser adds a star (%d)" % wn.stars)
+	car.linear_velocity = Vector3.ZERO
+	# Getting away: far from every cruiser long enough drops the stars.
+	var far := Vector3(4000, 0, 4000)
+	var steps := int(wn.LOSE_TIME * wn.stars / 0.5) + 4
+	for i in steps:
+		wn.tick(0.5, far, 20.0, true)
+	check(wn.stars == 0 and trf.chase_pos == null and trf.police_cars().size() == 3, "losing the cruisers clears the stars and sends backup home (%d police)" % trf.police_cars().size())
+	# Busted: stopped next to a cruiser for a few seconds.
+	wn.report("hit_pedestrian", car.global_position, true)
+	var got_busted := [false]
+	wn.busted.connect(func() -> void: got_busted[0] = true)
+	var cop_pos: Vector3 = (trf.police_cars()[0]["node"] as Node3D).global_position
+	for i in 8:
+		wn.tick(0.5, cop_pos + Vector3(2, 0, 0), 0.0, true)
+	check(got_busted[0] and wn.stars == 0, "standing next to a cruiser gets you busted")
+	check(main.overlay.busted.visible, "BUSTED card shown")
 	main.queue_free()
 	await process_frame

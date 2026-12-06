@@ -39,6 +39,11 @@ var _impact_lp := 0.0
 var _thud_phase := 0.0
 var _thud_env := 0.0
 var _boing: Array = []  # [remaining samples, phase, freq]
+## 0..1 loudness of the nearest chasing cruiser's siren (set by main).
+var siren := 0.0
+var _siren_phase := 0.0
+var _siren_t := 0.0
+var _siren_amp := 0.0
 
 
 func _ready() -> void:
@@ -208,6 +213,14 @@ func render(n: int) -> PackedVector2Array:
 			bo[0] -= 1
 			if bo[0] <= 0:
 				_boing.remove_at(k)
+		_siren_amp += (siren - _siren_amp) * smooth
+		if _siren_amp > 0.001:
+			_siren_t += dt
+			# Wail: sweeps 650 -> 1150 Hz and back every 1.6 s.
+			var cyc := fmod(_siren_t, 1.6) / 1.6
+			var f := 650.0 + 500.0 * (cyc * 2.0 if cyc < 0.5 else (1.0 - cyc) * 2.0)
+			_siren_phase = fmod(_siren_phase + f * dt, 1.0)
+			fx += (sin(_siren_phase * TAU) * 0.7 + sin(_siren_phase * TAU * 2.0) * 0.2) * 0.3 * _siren_amp
 		var s := eng + wind + step + nature + skid + horn + others + fx
 		s = clampf(s, -1.0, 1.0)
 		out[i] = Vector2(s, s)

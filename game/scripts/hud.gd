@@ -10,6 +10,9 @@ var speedo: Label
 var speedo_unit: Label
 var clock: Label
 var gps: Label
+var stars: Label
+var busted: Label
+var _busted_time := -1.0
 var damage_bar: ColorRect
 var damage_fill: ColorRect
 
@@ -58,6 +61,21 @@ func _ready() -> void:
 	speedo_unit.offset_top = -72
 	speedo_unit.text = "km/h"
 	speedo_unit.visible = false
+	stars = _label(Vector2.ZERO, 26, HORIZONTAL_ALIGNMENT_CENTER)
+	stars.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	stars.offset_left = -120
+	stars.offset_right = 120
+	stars.offset_top = 34
+	stars.add_theme_color_override("font_color", Color(1.0, 0.85, 0.2))
+	busted = _label(Vector2.ZERO, 72, HORIZONTAL_ALIGNMENT_CENTER)
+	busted.set_anchors_preset(Control.PRESET_CENTER)
+	busted.offset_left = -300
+	busted.offset_right = 300
+	busted.offset_top = -50
+	busted.offset_bottom = 50
+	busted.text = "BUSTED"
+	busted.add_theme_color_override("font_color", Color(0.3, 0.5, 1.0))
+	busted.visible = false
 	damage_bar = ColorRect.new()
 	damage_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	damage_bar.offset_left = -220
@@ -111,6 +129,13 @@ func _label(pos: Vector2, size: int, align: int) -> Label:
 	return l
 
 
+## Big blue BUSTED for a few seconds.
+func show_busted() -> void:
+	busted.visible = true
+	busted.modulate.a = 1.0
+	_busted_time = 0.0
+
+
 ## Title card on load: black, the place name, then both fade away.
 func splash(title: String) -> void:
 	_splash.text = title
@@ -158,6 +183,14 @@ func update(delta: float, state: Dictionary) -> void:
 	if driving:
 		speedo.text = "%d" % roundi(absf(state.get("speed_ms", 0.0)) * 3.6)
 
+	var n: int = state.get("stars", 0)
+	stars.text = "" if n == 0 else "★".repeat(n) + "☆".repeat(3 - n)
+	if _busted_time >= 0.0:
+		_busted_time += delta
+		busted.modulate.a = clampf(1.0 - (_busted_time - 2.5) / 1.0, 0.0, 1.0)
+		if _busted_time > 3.5:
+			_busted_time = -1.0
+			busted.visible = false
 	var dmg: float = state.get("damage", 0.0)
 	damage_bar.visible = driving
 	if driving:

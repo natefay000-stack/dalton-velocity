@@ -28,6 +28,8 @@ signal crashed(severity: float, point: Vector3)
 signal hit_prop(shape: CollisionShape3D, impulse: Vector3)
 ## Ran into a pedestrian's body at this velocity.
 signal hit_pedestrian(body: Node, velocity: Vector3)
+## Ran into an AI car (police or not) at this velocity.
+signal hit_vehicle(body: Node, velocity: Vector3, police: bool)
 
 ## 0 = pristine, 1 = wrecked (engine dead until R).
 var damage := 0.0
@@ -197,6 +199,8 @@ func _resolve_hits(hits: Array, dv: float) -> void:
 				hit_prop.emit(cs, approach * mass)
 		elif body.has_meta("walker"):
 			hit_pedestrian.emit(body, approach)
+		elif body is AnimatableBody3D and body.get_parent() != null and body.get_parent().name == "Traffic":
+			hit_vehicle.emit(body, approach, body.has_meta("police"))
 	if severity <= 0.02:
 		return
 	take_damage(severity, approach)
