@@ -19,6 +19,8 @@ var _focus := Vector3.ZERO
 var _rng := RandomNumberGenerator.new()
 ## Moving cars walkers keep an eye on: the player's car plus traffic nodes.
 var _threats: Array = []
+var _signals: Node = null
+const WAIT_LIMIT := 45.0  # seconds at a kerb before crossing anyway
 var _horn_at := Vector3.ZERO
 var _horn_time := -10.0
 
@@ -85,7 +87,8 @@ func _spawn(edge: int, dist: float, dir: int, seed: int) -> void:
 	add_child(h)
 	var w := {"node": h, "edge": edge, "dist": dist, "dir": dir,
 		"speed": _rng.randf_range(1.15, 1.7), "prev_edge": -1,
-		"react": 0.0, "side": 0.0, "look": Vector3.ZERO, "down": 0.0, "down_dir": Vector3.FORWARD}
+		"react": 0.0, "side": 0.0, "look": Vector3.ZERO, "down": 0.0, "down_dir": Vector3.FORWARD,
+		"wait": 0.0}
 	walkers.append(w)
 	if is_inside_tree():
 		_place(w, 0.0)
@@ -94,6 +97,44 @@ func _spawn(edge: int, dist: float, dir: int, seed: int) -> void:
 func _ready() -> void:
 	for w in walkers:
 		_place(w, 0.0)
+
+
+## Mark footway edges that cross a road next to a traffic signal; walkers
+## wait at the kerb on those until the cars across them have a red.
+func set_crossings(signals: Node, occupancy) -> void:
+	_signals = signals
+	if signals == null or occupancy == null:
+		return
+	var junction_points: Array[Vector2] = []
+	for key in signals.junctions:
+		junction_points.append(signals.junctions[key]["arms"][0]["p"])
+	for e in _edges:
+		var pts: PackedVector2Array = e["pts"]
+		var on_road := false
+		var d := 0.0
+		while d <= e["length"] and not on_road:
+			var q: Vector2 = _point_at(pts, d)[0]
+			if occupancy.get_at(q.x, q.y) & 2:  # Occupancy.ROAD
+				on_road = true
+			d += 1.0
+		if not on_road:
+			continue
+		var mid: Vector2 = _point_at(pts, e["length"] * 0.5)[0]
+		for jp in junction_points:
+			if jp.distance_to(mid) < 25.0:
+				e["cross_jp"] = jp
+				e["cross_dir"] = (pts[pts.size() - 1] - pts[0]).normalized()
+				break
+
+
+## Walk signal for a crossing edge: the cars that would drive across it
+## (both ways along the road) have a red.
+func walk_allowed(e: Dictionary) -> bool:
+	if _signals == null or not e.has("cross_jp"):
+		return true
+	var d: Vector2 = e["cross_dir"]
+	var across := Vector2(-d.y, d.x)
+	return _signals.state_for(e["cross_jp"], across) == "red" and _signals.state_for(e["cross_jp"], -across) == "red"
 
 
 ## Cars that walkers step aside for (RigidBody3D or Traffic node).
@@ -200,10 +241,26 @@ func _step(w: Dictionary, delta: float) -> void:
 		_place(w, delta)
 		return
 	w["side"] = move_toward(w["side"], 0.0, delta * 1.5)
+	# At a signalised kerb: stand until the walk phase (or long enough).
+	if w["wait"] > 0.0:
+		w["wait"] += delta
+		if walk_allowed(e) or w["wait"] > WAIT_LIMIT:
+			w["wait"] = 0.0
+		else:
+			_place(w, delta)
+			return
 	w["dist"] += w["speed"] * delta * w["dir"]
 	if w["dist"] < 0.0 or w["dist"] > e["length"]:
+		var before: int = w["edge"]
 		_next_edge(w)
+		var ne: Dictionary = _edges[w["edge"]]
+		if w["edge"] != before and ne.has("cross_jp") and not walk_allowed(ne):
+			w["wait"] = 0.001
+			stats_waited += 1
 	_place(w, delta)
+
+
+var stats_waited := 0
 
 
 func _next_edge(w: Dictionary) -> void:
@@ -248,6 +305,8 @@ func _place(w: Dictionary, delta: float) -> void:
 	var dist_to_focus := pos.distance_to(_focus)
 	node.visible = dist_to_focus < HIDE_DISTANCE
 	var vel: Vector3 = Vector3(dir.x, 0.0, dir.y) * w["speed"]
+	if w["wait"] > 0.0:
+		vel = Vector3.ZERO
 	if reacting:
 		vel = (pos - node.global_position) / maxf(delta, 1e-3) if delta > 0.0 else Vector3.ZERO
 	node.global_position = pos

@@ -819,6 +819,54 @@ func test_signals() -> void:
 	check(waited > 0 and ran_red == 0, "AI cars wait at red lights (%d waited, %d ran)" % [waited, ran_red])
 	tr.queue_free()
 	sig.queue_free()
+	# Walkers wait at a signalised crossing until the cars across it have a red.
+	var occ2: Occupancy = Occupancy.new()
+	occ2.setup(Rect2(-100, -100, 200, 200))
+	occ2.mark_polyline(PackedVector2Array([Vector2(-80, 0), Vector2(80, 0)]), 4.0, Occupancy.ROAD)   # east-west road
+	occ2.mark_polyline(PackedVector2Array([Vector2(0, -80), Vector2(0, 80)]), 4.0, Occupancy.ROAD)   # north-south road
+	var cross_roads: Array[Dictionary] = []
+	cross_roads.append({"pts": PackedVector2Array([Vector2(10, -40), Vector2(10, -5)]), "highway": "footway", "width": 2.0, "name": "", "service": "", "oneway": ""})
+	cross_roads.append({"pts": PackedVector2Array([Vector2(10, -5), Vector2(10, 5)]), "highway": "footway", "width": 2.0, "name": "", "service": "", "oneway": ""})  # the crossing
+	cross_roads.append({"pts": PackedVector2Array([Vector2(10, 5), Vector2(10, 40)]), "highway": "footway", "width": 2.0, "name": "", "service": "", "oneway": ""})
+	var sj := {Vector2i(0, 0): {"p": Vector2(0, 0), "arms": [
+		{"p": Vector2(0, 0), "out": Vector2(1, 0), "width": 8.0, "highway": "secondary"},
+		{"p": Vector2(0, 0), "out": Vector2(-1, 0), "width": 8.0, "highway": "secondary"},
+		{"p": Vector2(0, 0), "out": Vector2(0, 1), "width": 8.0, "highway": "secondary"},
+		{"p": Vector2(0, 0), "out": Vector2(0, -1), "width": 8.0, "highway": "secondary"}]}}
+	var sig2: Node3D = load("res://scripts/traffic_signals.gd").new()
+	root.add_child(sig2)
+	sig2.setup(sj, func(_x, _z): return 0.0, 1)
+	var peds2 := Pedestrians.new()
+	peds2.setup(cross_roads, func(_x, _z): return 0.0, 1, 3)
+	root.add_child(peds2)
+	peds2.set_crossings(sig2, occ2)
+	check(peds2._edges[1].has("cross_jp") and not peds2._edges[0].has("cross_jp"), "the footway piece over the road is a signalised crossing")
+	var jj: Dictionary = sig2.junctions[Vector2i(0, 0)]
+	jj["t"] = 2.0  # phase 0 (east-west arms) green: cars drive across the crossing
+	sig2._apply(jj)
+	sig2.set_process(false)
+	check(not peds2.walk_allowed(peds2._edges[1]), "no walking while east-west traffic has green")
+	jj["t"] = 16.0  # east-west red
+	sig2._apply(jj)
+	check(peds2.walk_allowed(peds2._edges[1]), "walk when the cars across the crossing are stopped")
+	# Put the walker at the kerb heading for the crossing with the light against them.
+	jj["t"] = 2.0
+	sig2._apply(jj)
+	var wk: Dictionary = peds2.walkers[0]
+	wk["edge"] = 0
+	wk["dir"] = 1
+	wk["dist"] = peds2._edges[0]["length"] - 0.2
+	wk["wait"] = 0.0
+	for i in 240:
+		await physics_frame
+	check(wk["wait"] > 0.0 and wk["edge"] == 1 and wk["dist"] < 0.5, "walker stops at the kerb on a don't-walk (dist %.1f)" % wk["dist"])
+	jj["t"] = 16.0
+	sig2._apply(jj)
+	for i in 240:
+		await physics_frame
+	check(wk["wait"] == 0.0 and wk["dist"] > 1.0, "walker crosses on the walk phase (dist %.1f)" % wk["dist"])
+	peds2.queue_free()
+	sig2.queue_free()
 	# One-way street: a two-edge loop where one edge is one-way; no car ever drives it backwards.
 	var roads: Array[Dictionary] = []
 	var a_pts := PackedVector2Array([Vector2(0, 0), Vector2(100, 0)])

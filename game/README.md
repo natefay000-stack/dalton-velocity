@@ -123,7 +123,8 @@ versioned.
   neighbourhood (18 by default, `deer_count`) that bolt when you come
   near, keeping off roads and out of yards, and a flock of birds overhead.
 - **Pedestrians react**: a walker with a car bearing down on them stops
-  and steps aside; your horn makes nearby walkers stop and look. AI cars
+  and steps aside; your horn makes nearby walkers stop and look. At
+  signalised crossings they wait at the kerb for the walk phase. AI cars
   stuck behind something honk.
 - **Sound** with no audio files: engine note through four gears, wind with
   speed, footsteps at your pace, birds by day, crickets at night, tyre

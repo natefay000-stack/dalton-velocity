@@ -140,6 +140,7 @@ func _ready() -> void:
 			traffic.set_night(daylight.is_night)
 		if pedestrians != null:
 			pedestrians.set_threats([traffic] if traffic != null else [])
+			pedestrians.set_crossings(signals, builder.occupancy)
 		wanted = Wanted.new()
 		wanted.name = "Wanted"
 		add_child(wanted)
