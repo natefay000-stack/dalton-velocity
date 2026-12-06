@@ -152,6 +152,11 @@ versioned.
   previous car stays where you left it and can be driven again; the
   oldest abandoned cars beyond six disappear once out of sight. Taking a
   car in view of a cruiser earns a star; taking a cruiser always does.
+- **Weather**: clear, overcast, rain and (December to February) snow,
+  changing on its own every few in-game hours or picked from the pause
+  menu. Clouds dim the sun and grey the sky, rain streaks past, wets the
+  roads to a shine and cuts tyre grip, thunder rolls now and then; snow
+  drifts down and is slipperier still.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS
@@ -230,6 +235,7 @@ scripts/wanted.gd          stars, witnesses, chase, bust
 scripts/missions.gd        delivery and race jobs, timers, best times
 scripts/collectibles.gd    hidden packages
 scripts/save_state.gd      per-map JSON save under user://
+scripts/weather.gd         clear / overcast / rain / snow, wet roads, grip
 scripts/ortho.gd           aerial photo: ground texture, roof colours, canopy/lawn tests
 tools/fetch_imagery.py     USGS orthophoto mosaic + pool detection
 tools/fetch_parcels.py     Utah SGID parcels (or a GeoJSON file) -> parcel=yes ways

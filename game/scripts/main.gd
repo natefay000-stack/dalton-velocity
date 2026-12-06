@@ -30,6 +30,8 @@ const TrafficSignals := preload("res://scripts/traffic_signals.gd")
 const Wanted := preload("res://scripts/wanted.gd")
 const Missions := preload("res://scripts/missions.gd")
 const Collectibles := preload("res://scripts/collectibles.gd")
+const Weather := preload("res://scripts/weather.gd")
+const Surfaces := preload("res://scripts/surfaces.gd")
 const Ortho := preload("res://scripts/ortho.gd")
 
 const HOME_MAPS := ["res://maps/herriman.osm", "res://maps/neighborhood.osm"]
@@ -55,6 +57,7 @@ var signals: Node3D = null
 var wanted: Node = null
 var missions: Node = null
 var collectibles: Node3D = null
+var weather: Node3D = null
 ## Police cruisers on patrol (0 to disable the law).
 @export var police_count := 3
 ## Deer on the open ground (0 to disable).
@@ -193,6 +196,17 @@ func _ready() -> void:
 	pause_menu.time_chosen.connect(func(h: float) -> void: daylight.hour = h)
 	pause_menu.set_maps(available_maps(), _resolve_map_path())
 	pause_menu.draw_distance_chosen.connect(set_draw_distance)
+	weather = Weather.new()
+	weather.name = "Weather"
+	add_child(weather)
+	weather.setup(daylight, rig, hash(_resolve_map_path()) + 7)
+	weather.add_wet_material(Surfaces.material("road"))
+	weather.add_wet_material(Surfaces.material("concrete"))
+	pause_menu.weather_chosen.connect(func(m: String) -> void:
+		if m == "auto":
+			weather.set_auto()
+		else:
+			weather.set_mode(m))
 	pause_menu.shadows_toggled.connect(func(on: bool) -> void: daylight.sun.shadow_enabled = on)
 	pause_menu.map_chosen.connect(travel_to)
 	if map_bounds.size.x > 0.0:
@@ -563,6 +577,12 @@ func _process(delta: float) -> void:
 	}
 	if collectibles != null:
 		collectibles.check(p, delta)
+	if weather != null:
+		car.grip = weather.grip()
+		audio.rain = weather.intensity if weather.mode == "rain" else 0.0
+		while weather.thunder_requests > 0:
+			weather.thunder_requests -= 1
+			audio.thunder()
 	if in_car:
 		state["hints"] = "W/S throttle/brake   A/D steer   Space handbrake   H horn   R reset   E exit   M map   Esc menu"
 		state["prompt"] = "WRECKED   press R" if car.wrecked else ""

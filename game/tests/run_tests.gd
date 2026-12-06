@@ -1197,6 +1197,36 @@ func test_gameplay() -> void:
 	var saved_col: Array = reloaded.get("collectibles", [])
 	check(saved_col.size() == 1 and int(saved_col[0]) == 3 and reloaded.has("best_race"), "progress persists in the save (%s)" % str(reloaded.keys()))
 	player.global_position = main.spawn_point + Vector3.UP
+	# Weather: rain greys the sky, wets the road and cuts grip; clear restores.
+	var wx: Node3D = main.weather
+	var road_mat: StandardMaterial3D = load("res://scripts/surfaces.gd").material("road")
+	var dry_rough := road_mat.roughness
+	wx.set_mode("rain")
+	for i in 90:
+		wx._process(2.0)  # fast-forward the transition
+	main.daylight.apply()
+	check(wx.mode == "rain" and wx.cloud > 0.8 and wx._rain.emitting and not wx._snow.emitting, "rain: clouds and falling drops (cloud %.2f)" % wx.cloud)
+	check(road_mat.roughness < dry_rough - 0.3, "rain makes the road shiny (roughness %.2f)" % road_mat.roughness)
+	check(main.daylight.sun.light_energy < 0.5 and main.daylight.environment.fog_density > 0.001, "overcast sun is dim and the air hazy")
+	main._process(0.016)
+	check(car.grip < 0.75, "wet grip is lower (%.2f)" % car.grip)
+	var slip_now := 0.0
+	for wnode in car.get_children():
+		if wnode is VehicleWheel3D and wnode.use_as_steering:
+			slip_now = wnode.wheel_friction_slip
+	check(absf(slip_now - 2.8 * car.grip) < 0.01, "wheel friction follows grip")
+	wx.set_mode("snow")
+	for i in 60:
+		wx._process(2.0)
+	check(wx._snow.emitting and not wx._rain.emitting, "snow: flakes instead of drops")
+	wx.set_mode("clear")
+	for i in 120:
+		wx._process(2.0)
+	main._process(0.016)
+	check(wx.cloud < 0.05 and absf(road_mat.roughness - dry_rough) < 0.02 and car.grip > 0.98, "clear dries the road and restores grip")
+	wx.set_auto()
+	check(wx.auto and wx.mode in wx.MODES, "auto picks a state (%s)" % wx.mode)
+	wx.set_mode("clear")
 	# Carjacking: take a traffic car, then a parked one; the old car stays.
 	var first_car: VehicleBody3D = main.car
 	var victim_tc: Dictionary = main.traffic.cars[0]

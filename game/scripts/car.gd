@@ -31,6 +31,14 @@ signal hit_pedestrian(body: Node, velocity: Vector3)
 ## Ran into an AI car (police or not) at this velocity.
 signal hit_vehicle(body: Node, velocity: Vector3, police: bool)
 
+## Tyre grip multiplier from the weather (1 = dry).
+var grip := 1.0:
+	set(v):
+		grip = v
+		for w in get_children():
+			if w is VehicleWheel3D:
+				w.wheel_friction_slip = (2.8 if w.use_as_steering else 2.5) * grip
+
 ## 0 = pristine, 1 = wrecked (engine dead until R).
 var damage := 0.0
 var wrecked := false

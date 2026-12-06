@@ -41,6 +41,13 @@ var _thud_env := 0.0
 var _boing: Array = []  # [remaining samples, phase, freq]
 ## 0..1 loudness of the nearest chasing cruiser's siren (set by main).
 var siren := 0.0
+## 0..1 rain loudness (set by main from the weather).
+var rain := 0.0
+var _rain_amp := 0.0
+var _rain_lp := 0.0
+var _thunder_env := 0.0
+var _thunder_phase := 0.0
+var _thunder_lp := 0.0
 var _siren_phase := 0.0
 var _siren_t := 0.0
 var _siren_amp := 0.0
@@ -71,6 +78,11 @@ func _process(_delta: float) -> void:
 func impact(severity: float) -> void:
 	_impact_env = maxf(_impact_env, clampf(0.25 + severity * 0.9, 0.0, 1.0))
 	_thud_env = maxf(_thud_env, clampf(0.3 + severity, 0.0, 1.0))
+
+
+## A roll of thunder.
+func thunder() -> void:
+	_thunder_env = 1.0
 
 
 ## Trampoline spring.
@@ -213,6 +225,15 @@ func render(n: int) -> PackedVector2Array:
 			bo[0] -= 1
 			if bo[0] <= 0:
 				_boing.remove_at(k)
+		_rain_amp += (rain - _rain_amp) * smooth
+		if _rain_amp > 0.001:
+			_rain_lp += (white - _rain_lp) * 0.5
+			fx += _rain_lp * 0.22 * _rain_amp
+		if _thunder_env > 0.001:
+			_thunder_phase = fmod(_thunder_phase + 42.0 * dt, 1.0)
+			_thunder_lp += (white - _thunder_lp) * 0.04
+			fx += (sin(_thunder_phase * TAU) * 0.5 + _thunder_lp * 2.5) * _thunder_env * 0.6
+			_thunder_env *= 0.99985
 		_siren_amp += (siren - _siren_amp) * smooth
 		if _siren_amp > 0.001:
 			_siren_t += dt

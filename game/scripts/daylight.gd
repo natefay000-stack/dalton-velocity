@@ -26,6 +26,8 @@ var _lamp_positions: PackedVector3Array = PackedVector3Array()
 var _focus := Vector3.ZERO
 var _refresh := 0.0
 var _night_materials: Array[StandardMaterial3D] = []
+## Cloud cover 0..1 (set by the weather): dims the sun, greys the sky.
+var cloud := 0.0
 
 
 func setup(parent: Node3D) -> void:
@@ -109,8 +111,8 @@ func apply() -> void:
 	sun.rotation = Vector3(-sin(angle) * deg_to_rad(65.0) - deg_to_rad(5.0), deg_to_rad(90.0) - angle, 0.0)
 	var warm := Color(1.0, 0.72, 0.45)
 	var noon := Color(1.0, 0.97, 0.92)
-	sun.light_color = warm.lerp(noon, warmth)
-	sun.light_energy = lerpf(0.0, 1.0, dusk)
+	sun.light_color = warm.lerp(noon, warmth).lerp(Color(0.85, 0.87, 0.9), cloud * 0.7)
+	sun.light_energy = lerpf(0.0, 1.0, dusk) * (1.0 - 0.65 * cloud)
 	sun.visible = dusk > 0.01
 
 	var top_night := Color(0.02, 0.03, 0.07)
@@ -119,15 +121,19 @@ func apply() -> void:
 	var hor_dusk := Color(0.95, 0.55, 0.30)
 	var hor_day := Color(0.75, 0.82, 0.9)
 	var horizon := hor_night.lerp(hor_dusk, clampf(day * 3.0, 0.0, 1.0)).lerp(hor_day, warmth)
-	sky.sky_top_color = top_night.lerp(top_day, day)
+	var grey_top := Color(0.30, 0.32, 0.36) * maxf(day, 0.08)
+	var grey_hor := Color(0.55, 0.56, 0.58) * maxf(day, 0.1)
+	sky.sky_top_color = top_night.lerp(top_day, day).lerp(grey_top, cloud)
+	horizon = horizon.lerp(grey_hor, cloud * 0.85)
 	sky.sky_horizon_color = horizon
 	sky.ground_horizon_color = horizon
 	sky.ground_bottom_color = Color(0.1, 0.1, 0.1).lerp(Color(0.55, 0.52, 0.42), dusk)
 	sky.sun_angle_max = 30.0
 	sky.sun_curve = 0.15
 	environment.ambient_light_sky_contribution = 1.0
-	environment.ambient_light_energy = lerpf(0.12, 0.55, day)
+	environment.ambient_light_energy = lerpf(0.12, 0.55, day) * (1.0 - 0.25 * cloud)
 	environment.fog_light_color = horizon.darkened(0.1 * (1.0 - day))
+	environment.fog_density = 0.00035 * (1.0 + 5.0 * cloud)
 
 	var night_now := day < 0.2
 	if night_now != is_night:

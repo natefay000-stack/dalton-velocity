@@ -8,6 +8,7 @@ signal map_chosen(path: String)
 signal draw_distance_chosen(factor: float)
 signal shadows_toggled(on: bool)
 signal mission_chosen(kind: String)
+signal weather_chosen(mode: String)
 
 var open := false
 var _root: Control
@@ -68,6 +69,17 @@ func _ready() -> void:
 	sh.button_pressed = true
 	sh.toggled.connect(func(on: bool) -> void: shadows_toggled.emit(on))
 	gfx.add_child(sh)
+	var wx := HBoxContainer.new()
+	wx.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(wx)
+	var wl := Label.new()
+	wl.text = "Weather "
+	wx.add_child(wl)
+	for t in [["Clear", "clear"], ["Overcast", "overcast"], ["Rain", "rain"], ["Snow", "snow"], ["Auto", "auto"]]:
+		var b := Button.new()
+		b.text = t[0]
+		b.pressed.connect(func() -> void: weather_chosen.emit(t[1]))
+		wx.add_child(b)
 	var jobs_label := Label.new()
 	jobs_label.text = "Jobs"
 	jobs_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
