@@ -44,7 +44,13 @@ var _ortho = null
 ## tools can read placements back (MultiMesh data is write-only headless).
 var instances: Dictionary = {}
 var _colors: Dictionary = {}     # key -> Array[Color]
-var _shapes: Array = []          # [Shape3D, Transform3D]
+var _shapes: Array = []          # [Shape3D, Transform3D] + optional [kind, index, extra] for knockables
+var _meshes: Dictionary = {}     # key -> Mesh (kept for knock-overs)
+var _slots: Dictionary = {}      # key -> Array of [MultiMesh, index] per instance
+var _root: Node3D
+## Area over every trampoline mat; the player bounces while inside it.
+var bouncers: Area3D
+const KNOCK_MASS := {"bin": 25.0, "mailbox": 45.0, "stop": 70.0, "hoop": 140.0, "car": 1300.0}
 
 
 func build(builder: MapBuilder, ground: Callable, seed: int = 1) -> Node3D:
@@ -55,6 +61,7 @@ func build(builder: MapBuilder, ground: Callable, seed: int = 1) -> Node3D:
 	_bounds = _occ.rect.grow(-20.0)
 	var root := Node3D.new()
 	root.name = "Props"
+	_root = root
 
 	if _ortho != null:
 		_place_canopy_trees()
@@ -88,18 +95,82 @@ func build(builder: MapBuilder, ground: Callable, seed: int = 1) -> Node3D:
 			mesh = CarMesh.build_body(parts[1], CarMesh.PAINTS[parts[2].to_int()], false)
 		elif mesh == null and key.begins_with("wheel:"):
 			mesh = CarMesh.build_wheel(key.split(":")[1])
+		_meshes[key] = mesh
 		root.add_child(_multimesh(key, mesh))
-
 
 	var body := StaticBody3D.new()
 	body.name = "Collision"
+	body.set_meta("props", true)
 	for item in _shapes:
 		var cs := CollisionShape3D.new()
 		cs.shape = item[0]
 		cs.transform = item[1]
+		if item.size() > 2:
+			cs.set_meta("prop", {"key": item[2], "index": item[3], "extra": item[4] if item.size() > 4 else {}})
 		body.add_child(cs)
 	root.add_child(body)
+	# Trampolines: an area the player bounces in.
+	bouncers = Area3D.new()
+	bouncers.name = "Bouncers"
+	bouncers.monitoring = true
+	for xf in instances.get("trampoline", []):
+		var shape := CylinderShape3D.new()
+		shape.radius = 1.9
+		shape.height = 1.2
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		cs.transform = Transform3D(Basis.IDENTITY, (xf as Transform3D).origin + Vector3(0, 1.3, 0))
+		bouncers.add_child(cs)
+	root.add_child(bouncers)
 	return root
+
+
+## Turn a static prop into a loose rigid body at the moment it is hit:
+## hides the MultiMesh instance, drops its static shape, spawns a
+## RigidBody3D with the same mesh (and wheels for a car) and shoves it.
+func knock_over(cs: CollisionShape3D, impulse: Vector3) -> RigidBody3D:
+	if not cs.has_meta("prop") or cs.has_meta("knocked"):
+		return null
+	cs.set_meta("knocked", true)
+	var rec: Dictionary = cs.get_meta("prop")
+	var key: String = rec["key"]
+	var index: int = rec["index"]
+	var xf: Transform3D = instances[key][index]
+	var kind := key.split(":")[0]
+	var rb := RigidBody3D.new()
+	rb.name = "Loose_" + kind
+	rb.mass = KNOCK_MASS.get(kind, 50.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _meshes[key]
+	rb.add_child(mi)
+	var extra: Dictionary = rec["extra"]
+	for w in extra.get("wheels", []):
+		var wk: String = extra["wheel_key"]
+		var wmi := MeshInstance3D.new()
+		wmi.mesh = _meshes[wk]
+		wmi.transform = xf.affine_inverse() * (instances[wk][w] as Transform3D)
+		rb.add_child(wmi)
+		_hide_instance(wk, w)
+	var shape := CollisionShape3D.new()
+	shape.shape = cs.shape
+	shape.transform = xf.affine_inverse() * cs.global_transform
+	rb.add_child(shape)
+	_hide_instance(key, index)
+	cs.get_parent().remove_child(cs)
+	cs.queue_free()
+	_root.add_child(rb)
+	rb.global_transform = xf
+	rb.apply_central_impulse(impulse.limit_length(rb.mass * 9.0))
+	rb.apply_torque_impulse(Vector3(impulse.z, 0, -impulse.x).limit_length(rb.mass * 2.0))
+	stats["knocked"] = stats.get("knocked", 0) + 1
+	return rb
+
+
+func _hide_instance(key: String, index: int) -> void:
+	var slot: Array = _slots.get(key, [])
+	if index < slot.size():
+		var mm: MultiMesh = slot[index][0]
+		mm.set_instance_transform(slot[index][1], Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0, -1000, 0)))
 
 
 # --- placement -------------------------------------------------------------
@@ -267,7 +338,11 @@ func _try_park(pos: Vector2, dir: Vector2, clearance: float) -> void:
 	var d := CarMesh.dims(style)
 	var shape := BoxShape3D.new()
 	shape.size = d["box_size"]
-	_shapes.append([shape, xf * Transform3D(Basis.IDENTITY, d["box_center"])])
+	var key := "car:%s:%d" % [style, paint]
+	var wheel_key := "wheel:" + style
+	var n_w: int = instances[wheel_key].size()
+	_shapes.append([shape, xf * Transform3D(Basis.IDENTITY, d["box_center"]), key, instances[key].size() - 1,
+		{"wheels": [n_w - 4, n_w - 3, n_w - 2, n_w - 1], "wheel_key": wheel_key}])
 	_occ.mark_polyline(PackedVector2Array([pos - dir * d["length"] * 0.5, pos + dir * d["length"] * 0.5]), d["width"] * 0.5 + 0.3, Occupancy.PROP)
 	stats["parked"] += 1
 
@@ -320,6 +395,9 @@ func _place_mailboxes(roads: Array[Dictionary]) -> void:
 		var y: float = _ground.call(pos.x, pos.y)
 		# Box opens toward the street: local -Z faces `dir`.
 		_push("mailbox", Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.y)), Vector3(pos.x, y, pos.y)), Color.WHITE)
+		var mshape := BoxShape3D.new()
+		mshape.size = Vector3(0.3, 1.3, 0.5)
+		_shapes.append([mshape, Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.y)), Vector3(pos.x, y + 0.65, pos.y)), "mailbox", instances["mailbox"].size() - 1])
 		_occ.mark_disc(pos.x, pos.y, 0.6, Occupancy.PROP)
 		stats["mailboxes"] += 1
 
@@ -347,7 +425,7 @@ func _place_driveway_props(roads: Array[Dictionary]) -> void:
 				var shape := CylinderShape3D.new()
 				shape.radius = 0.12
 				shape.height = 3.0
-				_shapes.append([shape, Transform3D(Basis.IDENTITY, Vector3(pos.x, y + 1.5, pos.y))])
+				_shapes.append([shape, Transform3D(Basis.IDENTITY, Vector3(pos.x, y + 1.5, pos.y)), "hoop", instances["hoop"].size() - 1])
 				_occ.mark_disc(pos.x, pos.y, 0.6, Occupancy.PROP)
 				stats["hoops"] = stats.get("hoops", 0) + 1
 		if _rng.randf() < 0.5:
@@ -362,7 +440,7 @@ func _place_driveway_props(roads: Array[Dictionary]) -> void:
 				_push("bin", Transform3D(Basis(Vector3.UP, yaw + _rng.randf_range(-0.2, 0.2)), Vector3(pos.x, y, pos.y)), col)
 				var shape := BoxShape3D.new()
 				shape.size = Vector3(0.7, 1.1, 0.8)
-				_shapes.append([shape, Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, y + 0.55, pos.y))])
+				_shapes.append([shape, Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, y + 0.55, pos.y)), "bin", instances["bin"].size() - 1])
 				_occ.mark_disc(pos.x, pos.y, 0.5, Occupancy.PROP)
 				stats["bins"] = stats.get("bins", 0) + 1
 
@@ -442,7 +520,7 @@ func _place_stop_signs(roads: Array[Dictionary], signalised: Dictionary = {}) ->
 			var shape := CylinderShape3D.new()
 			shape.radius = 0.08
 			shape.height = 2.4
-			_shapes.append([shape, Transform3D(Basis.IDENTITY, Vector3(pos.x, y + 1.2, pos.y))])
+			_shapes.append([shape, Transform3D(Basis.IDENTITY, Vector3(pos.x, y + 1.2, pos.y)), "stop", instances["stop"].size() - 1])
 			_occ.mark_disc(pos.x, pos.y, 0.5, Occupancy.PROP)
 			stats["stop_signs"] += 1
 
@@ -861,6 +939,9 @@ func _multimesh(name: String, mesh: Mesh) -> Node3D:
 	var range_m: float = RANGES.get(kind, 900.0)
 	var xfs: Array = instances[name]
 	var cols: Array = _colors[name]
+	var slots: Array = []
+	slots.resize(xfs.size())
+	_slots[name] = slots
 	var by_tile := {}
 	for i in xfs.size():
 		var o: Vector3 = (xfs[i] as Transform3D).origin
@@ -878,6 +959,7 @@ func _multimesh(name: String, mesh: Mesh) -> Node3D:
 		for k in ids.size():
 			mm.set_instance_transform(k, xfs[ids[k]])
 			mm.set_instance_color(k, cols[ids[k]])
+			slots[ids[k]] = [mm, k]
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "T%d_%d" % [key.x, key.y]
 		mmi.multimesh = mm

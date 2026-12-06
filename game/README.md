@@ -128,6 +128,12 @@ versioned.
 - **Sound** with no audio files: engine note through four gears, wind with
   speed, footsteps at your pace, birds by day, crickets at night, tyre
   skid on the handbrake, your horn and the AI's.
+- **Crashes have consequences**: the bodywork crumples where you hit,
+  paint scuffs, damage saps the engine and smoke pours from the hood;
+  at full damage the car is wrecked until R repairs it. Bins, mailboxes,
+  stop signs, basketball hoops and parked cars come loose and tumble when
+  you drive into them; pedestrians you hit go down and get up later.
+  Trampolines bounce you when you walk onto them.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS

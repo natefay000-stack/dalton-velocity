@@ -21,6 +21,9 @@ const CHARACTER_PATHS := [
 ]
 
 var camera_rig: Node3D
+## Set by the trampoline area while standing on a mat.
+var on_trampoline := false
+signal bounced
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 ## The visual body; has update_motion(delta, velocity, grounded).
 var model: Node3D
@@ -74,6 +77,9 @@ func set_active(active: bool) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= gravity * delta
+	elif on_trampoline:
+		velocity.y = 8.5  # the mat throws you up
+		bounced.emit()
 	elif Input.is_action_just_pressed("jump"):
 		velocity.y = jump_velocity
 

@@ -53,6 +53,7 @@ var map_bounds := Rect2()
 var terrain: Terrain = null
 var spawn_point := Vector3.ZERO
 var _builder: MapBuilder
+var props: PropsBuilder = null
 var pedestrians: Node3D = null
 var traffic: Node3D = null
 var daylight: Node = null
@@ -95,7 +96,7 @@ func _ready() -> void:
 		t0 = Time.get_ticks_msec()
 		# Keep the spawn clear of parked cars and trees.
 		builder.occupancy.mark_disc(builder.spawn_position.x, builder.spawn_position.z, 9.0, builder.Occupancy.PROP)
-		var props := PropsBuilder.new()
+		props = PropsBuilder.new()
 		add_child(props.build(builder, ground_height, hash(path)))
 		print("Props in %d ms: %s" % [Time.get_ticks_msec() - t0, props.stats])
 		var heads := PackedVector3Array()
@@ -147,6 +148,13 @@ func _ready() -> void:
 	car.driver_look_seed = player_look_seed
 	add_child(car)
 	car.global_transform = Transform3D(Basis(Vector3.UP, builder.spawn_yaw), builder.spawn_position + Vector3.UP * 0.6)
+	car.crashed.connect(func(severity: float, _p: Vector3) -> void: audio.impact(severity))
+	car.hit_prop.connect(func(cs: CollisionShape3D, impulse: Vector3) -> void:
+		if props != null:
+			props.knock_over(cs, impulse))
+	car.hit_pedestrian.connect(func(body: Node, vel: Vector3) -> void:
+		if pedestrians != null:
+			pedestrians.knock_down(body, vel))
 
 	player = PlayerScript.new()
 	player.name = "Player"
@@ -158,6 +166,14 @@ func _ready() -> void:
 	spawn_point = builder.spawn_position + side
 	spawn_point.y = ground_height(spawn_point.x, spawn_point.z) + 0.1
 	player.global_position = spawn_point
+	if props != null and props.bouncers != null:
+		props.bouncers.body_entered.connect(func(b: Node) -> void:
+			if b == player:
+				player.on_trampoline = true)
+		props.bouncers.body_exited.connect(func(b: Node) -> void:
+			if b == player:
+				player.on_trampoline = false)
+	player.bounced.connect(func() -> void: audio.boing())
 
 	rig.set_target(player, 4.5, 1.6, false)
 	rig.yaw = builder.spawn_yaw
@@ -382,10 +398,11 @@ func _process(delta: float) -> void:
 		"speed_ms": car.forward_speed() if in_car else 0.0,
 		"street": minimap.nearest_street(Vector2(p.x, p.z)) if minimap != null else "",
 		"gps_m": minimap.gps_distance() if minimap != null else -1.0,
+		"damage": car.damage,
 	}
 	if in_car:
 		state["hints"] = "W/S throttle/brake   A/D steer   Space handbrake   H horn   R reset   E exit   M map   Esc menu"
-		state["prompt"] = ""
+		state["prompt"] = "WRECKED   press R" if car.wrecked else ""
 	else:
 		state["hints"] = "WASD move   Shift sprint   Ctrl walk   Space jump   Mouse look   M map   Esc menu"
 		state["prompt"] = "Press E to drive" if p.distance_to(car.global_position) < ENTER_DISTANCE else ""

@@ -10,6 +10,8 @@ var speedo: Label
 var speedo_unit: Label
 var clock: Label
 var gps: Label
+var damage_bar: ColorRect
+var damage_fill: ColorRect
 
 var _banner_time := 0.0
 var _splash: Label
@@ -56,6 +58,20 @@ func _ready() -> void:
 	speedo_unit.offset_top = -72
 	speedo_unit.text = "km/h"
 	speedo_unit.visible = false
+	damage_bar = ColorRect.new()
+	damage_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	damage_bar.offset_left = -220
+	damage_bar.offset_right = -16
+	damage_bar.offset_top = -40
+	damage_bar.offset_bottom = -32
+	damage_bar.color = Color(0, 0, 0, 0.55)
+	damage_bar.visible = false
+	add_child(damage_bar)
+	damage_fill = ColorRect.new()
+	damage_fill.position = Vector2(1, 1)
+	damage_fill.size = Vector2(0, 6)
+	damage_fill.color = Color(0.3, 0.85, 0.3)
+	damage_bar.add_child(damage_fill)
 	gps = _label(Vector2.ZERO, 14, HORIZONTAL_ALIGNMENT_CENTER)
 	gps.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	gps.offset_left = -246
@@ -142,6 +158,11 @@ func update(delta: float, state: Dictionary) -> void:
 	if driving:
 		speedo.text = "%d" % roundi(absf(state.get("speed_ms", 0.0)) * 3.6)
 
+	var dmg: float = state.get("damage", 0.0)
+	damage_bar.visible = driving
+	if driving:
+		damage_fill.size.x = 202.0 * (1.0 - dmg)
+		damage_fill.color = Color(0.3, 0.85, 0.3).lerp(Color(0.9, 0.15, 0.1), dmg)
 	var dist: float = state.get("gps_m", -1.0)
 	if dist < 0.0:
 		gps.text = ""

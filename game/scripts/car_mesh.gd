@@ -221,6 +221,43 @@ static func build_body(style: String, paint: Color, lit: bool = true) -> ArrayMe
 	return mesh
 
 
+## Push the bodywork (surface 0) in around `point` (local space): a crumple
+## of up to `depth` metres within `radius`, paint scuffed dark. Rebuilds the
+## mesh's surfaces in place so materials and names are kept.
+static func dent(mesh: ArrayMesh, point: Vector3, radius: float, depth: float) -> void:
+	if mesh.get_surface_count() == 0:
+		return
+	var surfaces: Array = []
+	for i in mesh.get_surface_count():
+		surfaces.append([mesh.surface_get_arrays(i), mesh.surface_get_material(i), mesh.surface_get_name(i)])
+	var arrays: Array = surfaces[0][0]
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var c: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var axis_point := Vector3(0.0, point.y, 0.0)
+	var inward := (axis_point - point)
+	inward.y = 0.0
+	if inward.length_squared() < 1e-4:
+		inward = Vector3.BACK
+	inward = inward.normalized()
+	for i in v.size():
+		var d := v[i].distance_to(point)
+		if d >= radius:
+			continue
+		var k := 1.0 - d / radius
+		k = k * k * (3.0 - 2.0 * k)
+		v[i] += inward * depth * k
+		if c.size() > i:
+			c[i] = c[i].darkened(0.55 * k)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_COLOR] = c
+	mesh.clear_surfaces()
+	for s in surfaces:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s[0])
+		var idx := mesh.get_surface_count() - 1
+		mesh.surface_set_material(idx, s[1])
+		mesh.surface_set_name(idx, s[2])
+
+
 ## Tire with a lighter rim disc, axle along X, centred on the origin.
 static func build_wheel(style: String) -> ArrayMesh:
 	var wd: Dictionary = WHEELS[style]

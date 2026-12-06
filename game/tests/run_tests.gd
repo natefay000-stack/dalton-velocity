@@ -1054,5 +1054,94 @@ func test_gameplay() -> void:
 		await physics_frame
 	main._unhandled_input(ev)
 	check(not main.in_car and player.visible, "exited car")
+	# Crashes dent the bodywork, pile up damage, and R repairs it.
+	var pristine: PackedVector3Array = car._body_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	car.take_damage(0.5, -car.global_basis.z * 12.0)
+	var dented: PackedVector3Array = car._body_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var dent_verts := 0
+	for i in pristine.size():
+		if pristine[i].distance_to(dented[i]) > 0.02:
+			dent_verts += 1
+	check(dent_verts >= 6 and absf(car.damage - 0.5) < 0.01, "front-end crash dents the nose (%d verts moved, damage %.2f)" % [dent_verts, car.damage])
+	car.take_damage(0.6, car.global_basis.x * 10.0)
+	check(car.wrecked and car.damage >= 1.0, "enough damage wrecks the car")
+	Input.action_press("move_forward")
+	await physics_frame
+	await physics_frame
+	Input.action_release("move_forward")
+	check(absf(car.engine_force) < 0.01, "a wreck has no engine")
+	car.reset_upright(car.global_position)
+	var restored: PackedVector3Array = car._body_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(not car.wrecked and car.damage == 0.0 and restored[0].is_equal_approx(pristine[0]) and restored.size() == pristine.size(), "R repairs the car")
+	# Drive into a bin: it becomes a loose body and the MultiMesh copy vanishes.
+	var bin_cs: CollisionShape3D = null
+	for cs in main.get_node("Props/Collision").get_children():
+		if cs.has_meta("prop") and cs.get_meta("prop")["key"] == "bin":
+			bin_cs = cs
+			break
+	check(bin_cs != null, "bins carry knockable records")
+	if bin_cs != null:
+		var bp := bin_cs.global_position
+		var rb: RigidBody3D = main.props.knock_over(bin_cs, Vector3(0, 0, -3000))
+		check(rb != null and rb is RigidBody3D and rb.get_parent() == main.get_node("Props"), "hit bin turns into a rigid body")
+		check(main.props.knock_over(bin_cs, Vector3.ZERO) == null, "a knocked prop is not knocked twice")
+		for i in 60:
+			await physics_frame
+		check(rb.global_position.distance_to(bp) > 0.5 or rb.linear_velocity.length() > 0.5, "the loose bin moves")
+	var parked_cs: CollisionShape3D = null
+	for cs in main.get_node("Props/Collision").get_children():
+		if cs.has_meta("prop") and String(cs.get_meta("prop")["key"]).begins_with("car:"):
+			parked_cs = cs
+			break
+	if parked_cs != null:
+		var rb2: RigidBody3D = main.props.knock_over(parked_cs, Vector3(2000, 0, 0))
+		var wheels := 0
+		for ch in rb2.get_children():
+			if ch is MeshInstance3D:
+				wheels += 1
+		check(rb2 != null and rb2.mass > 1000.0 and wheels == 5, "a shoved parked car carries its body and four wheels (%d meshes)" % wheels)
+	# A real collision: drive the car into a loose-able mailbox and see the hit signal fire.
+	var hits := []
+	car.hit_prop.connect(func(cs: CollisionShape3D, _imp: Vector3) -> void: hits.append(cs))
+	var mb_cs: CollisionShape3D = null
+	for cs in main.get_node("Props/Collision").get_children():
+		if cs.has_meta("prop") and cs.get_meta("prop")["key"] == "mailbox":
+			mb_cs = cs
+			break
+	if mb_cs != null:
+		var target := mb_cs.global_position
+		car.global_transform = Transform3D(Basis(Vector3.UP, atan2(-(target.x - (target.x + 6.0)), -(target.z - target.z))), Vector3(target.x + 6.0, target.y + 0.5, target.z))
+		car.linear_velocity = Vector3(-9.0, 0, 0)
+		for i in 90:
+			await physics_frame
+		check(not hits.is_empty(), "driving into a mailbox fires the prop hit (%d)" % hits.size())
+	car.reset_upright(main.spawn_point + Vector3.UP)
+	# Pedestrian knocked down lies flat, then gets up.
+	if main.pedestrians != null and main.pedestrians.walkers.size() > 0:
+		var w: Dictionary = main.pedestrians.walkers[0]
+		var wb: Node = null
+		for ch in w["node"].get_children():
+			if ch is AnimatableBody3D:
+				wb = ch
+		main.pedestrians.knock_down(wb, Vector3(8, 0, 0))
+		await physics_frame
+		check(w["down"] > 0.0 and absf(w["node"].rotation.x + PI * 0.5) < 0.05, "hit walker goes down flat (%.1f s)" % w["down"])
+		w["down"] = 0.05
+		for i in 30:
+			await physics_frame
+		check(w["down"] <= 0.0 and absf(w["node"].rotation.x) < 0.05, "walker gets back up")
+	# Trampoline: standing on the mat throws you up.
+	for i in 60:
+		await physics_frame
+	check(not main.in_car and player.is_on_floor(), "out of the car and on the ground")
+	player.on_trampoline = true
+	player.velocity = Vector3.ZERO
+	var launched := false
+	for i in 30:
+		await physics_frame
+		if player.velocity.y > 5.0:
+			launched = true
+	player.on_trampoline = false
+	check(launched, "trampoline bounces the player")
 	main.queue_free()
 	await process_frame

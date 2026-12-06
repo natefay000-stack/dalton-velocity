@@ -79,12 +79,13 @@ func _spawn(edge: int, dist: float, dir: int, seed: int) -> void:
 	cs.shape = shape
 	cs.position.y = 0.9
 	body.add_child(cs)
+	body.set_meta("walker", walkers.size())
 	h.add_child(body)
 	h.probe_exclude.append(body.get_rid())
 	add_child(h)
 	var w := {"node": h, "edge": edge, "dist": dist, "dir": dir,
 		"speed": _rng.randf_range(1.15, 1.7), "prev_edge": -1,
-		"react": 0.0, "side": 0.0, "look": Vector3.ZERO}
+		"react": 0.0, "side": 0.0, "look": Vector3.ZERO, "down": 0.0, "down_dir": Vector3.FORWARD}
 	walkers.append(w)
 	if is_inside_tree():
 		_place(w, 0.0)
@@ -127,6 +128,28 @@ func _nearest_car(pos: Vector3) -> Array:
 	return out
 
 
+var stats_hit := 0
+
+
+## A car hit this walker's body: they go down along the car's direction and
+## lie there a while before getting up and walking on.
+func knock_down(body: Node, velocity: Vector3) -> void:
+	if not body.has_meta("walker"):
+		return
+	var w: Dictionary = walkers[body.get_meta("walker")]
+	if w["down"] > 0.0:
+		return
+	var flat := Vector3(velocity.x, 0.0, velocity.z)
+	w["down_dir"] = flat.normalized() if flat.length() > 0.1 else Vector3.FORWARD
+	w["down"] = clampf(6.0 + flat.length() * 0.3, 6.0, 12.0)
+	w["react"] = 0.0
+	var node: Node3D = w["node"]
+	# Thrown a little way along the car's path.
+	var p := Vector2(node.global_position.x, node.global_position.z) + Vector2(w["down_dir"].x, w["down_dir"].z) * clampf(flat.length() * 0.25, 1.0, 4.0)
+	node.global_position = Vector3(p.x, ground.call(p.x, p.y), p.y)
+	stats_hit += 1
+
+
 ## Camera/player position: walkers near it animate, far ones just slide.
 func set_focus(p: Vector3) -> void:
 	_focus = p
@@ -141,6 +164,18 @@ func _step(w: Dictionary, delta: float) -> void:
 	var e: Dictionary = _edges[w["edge"]]
 	var node: Node3D = w["node"]
 	var pos: Vector3 = node.global_position
+	if w["down"] > 0.0:
+		w["down"] -= delta
+		var dd: Vector3 = w["down_dir"]
+		# Lying on their back, head away from the car's direction.
+		node.rotation = Vector3(-PI * 0.5, atan2(-dd.x, -dd.z) + PI, 0.0)
+		node.global_position = Vector3(pos.x, ground.call(pos.x, pos.z) + 0.25, pos.z)
+		node.update_motion(delta, Vector3.ZERO, true)
+		if w["down"] <= 0.0:
+			node.rotation = Vector3(0.0, node.rotation.y, 0.0)
+			var at := _point_at(e["pts"], clampf(w["dist"], 0.0, e["length"]))
+			node.global_position = Vector3(at[0].x, ground.call(at[0].x, at[0].y), at[0].y)
+		return
 	# Only walkers near the player bother reacting (the rest just walk).
 	if pos.distance_squared_to(_focus) < 90.0 * 90.0:
 		if w["react"] <= 0.0:

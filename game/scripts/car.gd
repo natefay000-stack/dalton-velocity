@@ -22,6 +22,22 @@ func set_driving(on: bool) -> void:
 const CarMesh := preload("res://scripts/car_mesh.gd")
 const Humanoid := preload("res://scripts/humanoid.gd")
 
+## Crash with `severity` 0..1 at a world point.
+signal crashed(severity: float, point: Vector3)
+## Ran into a knockable prop's collision shape with this impulse (kg m/s).
+signal hit_prop(shape: CollisionShape3D, impulse: Vector3)
+## Ran into a pedestrian's body at this velocity.
+signal hit_pedestrian(body: Node, velocity: Vector3)
+
+## 0 = pristine, 1 = wrecked (engine dead until R).
+var damage := 0.0
+var wrecked := false
+var _vel_prev := Vector3.ZERO
+var _vel_prev2 := Vector3.ZERO
+var _pending_hits: Array = []
+var _body_mesh: MeshInstance3D
+var _smoke: GPUParticles3D
+
 var driving := false
 var driver: Node3D = null
 var _headlights: Array[SpotLight3D] = []
@@ -52,6 +68,12 @@ func _ready() -> void:
 	body.name = "Body"
 	body.mesh = CarMesh.build_body(style, body_color)
 	add_child(body)
+	_body_mesh = body
+	contact_monitor = true
+	max_contacts_reported = 6
+	body_shape_entered.connect(_on_body_shape_entered)
+	_smoke = _make_smoke(Vector3(0, d["height"] * 0.6, -d["length"] * 0.3))
+	add_child(_smoke)
 	driver_seat = Vector3(-0.38, d["floor"], -0.2)
 
 	driver = Humanoid.new()
@@ -109,6 +131,15 @@ func forward_speed() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	# Two frames of velocity history: a collision shows up as the change
+	# between the frame before it and now.
+	if not _pending_hits.is_empty():
+		var dv := (_vel_prev2 - linear_velocity).length()
+		var hits := _pending_hits
+		_pending_hits = []
+		_resolve_hits(hits, dv)
+	_vel_prev2 = _vel_prev
+	_vel_prev = linear_velocity
 	var throttle := 0.0
 	var steer_input := 0.0
 	var handbrake := false
@@ -138,9 +169,107 @@ func _physics_process(delta: float) -> void:
 	# Steering eases off at speed so highway lane changes aren't twitchy.
 	var speed_factor := clampf(1.0 - absf(v) / 50.0, 0.35, 1.0)
 	steering = move_toward(steering, steer_input * max_steer * speed_factor, steer_speed * delta)
+	# Damage saps the engine; a wreck has none.
+	force *= 1.0 - 0.5 * damage
+	if wrecked:
+		force = 0.0
 	# VehicleBody3D drives along its local +Z; this car's nose is -Z.
 	engine_force = -force
 	brake = brake_force
+
+
+func _on_body_shape_entered(_rid: RID, body: Node, body_shape_index: int, _local: int) -> void:
+	_pending_hits.append([body, body_shape_index])
+
+
+func _resolve_hits(hits: Array, dv: float) -> void:
+	var severity := clampf((dv - 2.0) / 20.0, 0.0, 1.0)
+	var approach := _vel_prev2
+	for h in hits:
+		var body: Node = h[0]
+		if body == null or not is_instance_valid(body):
+			continue
+		# Knockable prop: the shape carries its prop record.
+		if body is StaticBody3D and body.has_meta("props") and body is CollisionObject3D:
+			var owner_id: int = body.shape_find_owner(h[1])
+			var cs: Object = body.shape_owner_get_owner(owner_id)
+			if cs is CollisionShape3D and cs.has_meta("prop"):
+				hit_prop.emit(cs, approach * mass)
+		elif body.has_meta("walker"):
+			hit_pedestrian.emit(body, approach)
+	if severity <= 0.02:
+		return
+	take_damage(severity, approach)
+
+
+## Record a crash: dent the bodywork where we were heading, add damage.
+func take_damage(severity: float, approach: Vector3) -> void:
+	var d := CarMesh.dims(style)
+	var local_dir := (global_basis.inverse() * approach)
+	local_dir.y = 0.0
+	if local_dir.length_squared() < 1e-3:
+		local_dir = Vector3.FORWARD
+	local_dir = local_dir.normalized()
+	# Point on the box boundary in that direction, at bumper height.
+	var sx: float = (d["width"] * 0.5) / maxf(absf(local_dir.x), 1e-3)
+	var sz: float = (d["length"] * 0.5) / maxf(absf(local_dir.z), 1e-3)
+	var point := local_dir * minf(sx, sz) + Vector3(0, d["floor"] + 0.45, d["box_center"].z)
+	CarMesh.dent(_body_mesh.mesh, point, 0.9 + severity * 0.8, 0.05 + 0.22 * severity)
+	damage = minf(1.0, damage + severity)
+	if damage >= 1.0:
+		wrecked = true
+	_update_smoke()
+	crashed.emit(severity, global_transform * point)
+
+
+func _update_smoke() -> void:
+	if _smoke == null:
+		return
+	_smoke.emitting = damage > 0.45
+	_smoke.amount_ratio = clampf((damage - 0.45) / 0.55, 0.1, 1.0)
+	var m: ParticleProcessMaterial = _smoke.process_material
+	m.color = Color(0.25, 0.25, 0.25, 0.6).lerp(Color(0.08, 0.08, 0.08, 0.85), damage)
+
+
+func _make_smoke(at: Vector3) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.name = "Smoke"
+	p.position = at
+	p.amount = 40
+	p.lifetime = 2.2
+	p.emitting = false
+	p.local_coords = false
+	var m := ParticleProcessMaterial.new()
+	m.direction = Vector3.UP
+	m.spread = 20.0
+	m.initial_velocity_min = 1.0
+	m.initial_velocity_max = 2.2
+	m.gravity = Vector3(0, 0.6, 0)
+	m.scale_min = 0.25
+	m.scale_max = 0.6
+	m.color = Color(0.25, 0.25, 0.25, 0.6)
+	p.process_material = m
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.3
+	mesh.height = 0.6
+	mesh.radial_segments = 8
+	mesh.rings = 4
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1, 1, 1, 0.4)
+	mesh.material = mat
+	p.draw_pass_1 = mesh
+	return p
+
+
+## Fresh bodywork and a working engine (R).
+func repair() -> void:
+	damage = 0.0
+	wrecked = false
+	_body_mesh.mesh = CarMesh.build_body(style, body_color)
+	_update_smoke()
 
 
 
@@ -149,3 +278,4 @@ func reset_upright(at: Vector3) -> void:
 	global_transform = Transform3D(Basis(Vector3.UP, yaw), at + Vector3.UP * 1.0)
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
+	repair()

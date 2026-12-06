@@ -34,6 +34,11 @@ var _horn_phase1 := 0.0
 var _horn_phase2 := 0.0
 var _horn_env := 0.0
 var _ai_horns: Array = []  # [remaining samples, gain, phase1, phase2]
+var _impact_env := 0.0
+var _impact_lp := 0.0
+var _thud_phase := 0.0
+var _thud_env := 0.0
+var _boing: Array = []  # [remaining samples, phase, freq]
 
 
 func _ready() -> void:
@@ -55,6 +60,17 @@ func _process(_delta: float) -> void:
 	var n := _playback.get_frames_available()
 	if n > 0:
 		_playback.push_buffer(render(n))
+
+
+## Crash: a metal crunch (filtered noise) over a low thud, by severity.
+func impact(severity: float) -> void:
+	_impact_env = maxf(_impact_env, clampf(0.25 + severity * 0.9, 0.0, 1.0))
+	_thud_env = maxf(_thud_env, clampf(0.3 + severity, 0.0, 1.0))
+
+
+## Trampoline spring.
+func boing() -> void:
+	_boing.append([int(RATE * 0.35), 0.0, 180.0])
 
 
 ## A short horn from another car `distance` metres away.
@@ -175,7 +191,24 @@ func render(n: int) -> PackedVector2Array:
 			hn[0] -= 1
 			if hn[0] <= 0:
 				_ai_horns.remove_at(k)
-		var s := eng + wind + step + nature + skid + horn + others
+		var fx := 0.0
+		if _impact_env > 0.001:
+			_impact_lp += (white - _impact_lp) * 0.25
+			fx += _impact_lp * _impact_env * 0.9
+			_impact_env *= 0.9992
+		if _thud_env > 0.001:
+			_thud_phase = fmod(_thud_phase + 55.0 * dt, 1.0)
+			fx += sin(_thud_phase * TAU) * _thud_env * 0.6
+			_thud_env *= 0.9988
+		for k in range(_boing.size() - 1, -1, -1):
+			var bo: Array = _boing[k]
+			bo[1] = fmod(bo[1] + bo[2] * dt, 1.0)
+			bo[2] = maxf(bo[2] - 220.0 * dt, 60.0)
+			fx += sin(bo[1] * TAU) * 0.25 * (bo[0] / (RATE * 0.35))
+			bo[0] -= 1
+			if bo[0] <= 0:
+				_boing.remove_at(k)
+		var s := eng + wind + step + nature + skid + horn + others + fx
 		s = clampf(s, -1.0, 1.0)
 		out[i] = Vector2(s, s)
 	return out
