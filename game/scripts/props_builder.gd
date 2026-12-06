@@ -48,6 +48,7 @@ var _shapes: Array = []          # [Shape3D, Transform3D] + optional [kind, inde
 var _meshes: Dictionary = {}     # key -> Mesh (kept for knock-overs)
 var _slots: Dictionary = {}      # key -> Array of [MultiMesh, index] per instance
 var _root: Node3D
+var _shape_nodes: Dictionary = {}  # "key:index" -> CollisionShape3D, for knockables
 ## Area over every trampoline mat; the player bounces while inside it.
 var bouncers: Area3D
 const KNOCK_MASS := {"bin": 25.0, "mailbox": 45.0, "stop": 70.0, "hoop": 140.0, "car": 1300.0}
@@ -107,6 +108,7 @@ func build(builder: MapBuilder, ground: Callable, seed: int = 1) -> Node3D:
 		cs.transform = item[1]
 		if item.size() > 2:
 			cs.set_meta("prop", {"key": item[2], "index": item[3], "extra": item[4] if item.size() > 4 else {}})
+			_shape_nodes["%s:%d" % [item[2], item[3]]] = cs
 		body.add_child(cs)
 	root.add_child(body)
 	# Trampolines: an area the player bounces in.
@@ -125,6 +127,44 @@ func build(builder: MapBuilder, ground: Callable, seed: int = 1) -> Node3D:
 	return root
 
 
+## Nearest parked car to `p` within `reach`: {key, index, transform} or {}.
+func parked_car_near(p: Vector3, reach: float) -> Dictionary:
+	var best := reach
+	var out := {}
+	for key in instances:
+		if not key.begins_with("car:"):
+			continue
+		var xfs: Array = instances[key]
+		for i in xfs.size():
+			if not _shape_nodes.has("%s:%d" % [key, i]):
+				continue
+			var d: float = (xfs[i] as Transform3D).origin.distance_to(p)
+			if d < best:
+				best = d
+				out = {"key": key, "index": i, "transform": xfs[i]}
+	return out
+
+
+## Take a parked car away (the player is driving it now): hides it and
+## drops its shape. Returns {style, paint, transform}.
+func take_car(key: String, index: int) -> Dictionary:
+	var slot_key := "%s:%d" % [key, index]
+	if not _shape_nodes.has(slot_key):
+		return {}
+	var cs: CollisionShape3D = _shape_nodes[slot_key]
+	_shape_nodes.erase(slot_key)
+	cs.set_meta("knocked", true)
+	var rec: Dictionary = cs.get_meta("prop")
+	var extra: Dictionary = rec["extra"]
+	for w in extra.get("wheels", []):
+		_hide_instance(extra["wheel_key"], w)
+	_hide_instance(key, index)
+	cs.get_parent().remove_child(cs)
+	cs.queue_free()
+	var parts := key.split(":")
+	return {"style": parts[1], "paint": parts[2].to_int(), "transform": instances[key][index]}
+
+
 ## Turn a static prop into a loose rigid body at the moment it is hit:
 ## hides the MultiMesh instance, drops its static shape, spawns a
 ## RigidBody3D with the same mesh (and wheels for a car) and shoves it.
@@ -135,6 +175,7 @@ func knock_over(cs: CollisionShape3D, impulse: Vector3) -> RigidBody3D:
 	var rec: Dictionary = cs.get_meta("prop")
 	var key: String = rec["key"]
 	var index: int = rec["index"]
+	_shape_nodes.erase("%s:%d" % [key, index])
 	var xf: Transform3D = instances[key][index]
 	var kind := key.split(":")[0]
 	var rb := RigidBody3D.new()

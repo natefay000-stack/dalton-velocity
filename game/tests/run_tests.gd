@@ -1197,6 +1197,29 @@ func test_gameplay() -> void:
 	var saved_col: Array = reloaded.get("collectibles", [])
 	check(saved_col.size() == 1 and int(saved_col[0]) == 3 and reloaded.has("best_race"), "progress persists in the save (%s)" % str(reloaded.keys()))
 	player.global_position = main.spawn_point + Vector3.UP
+	# Carjacking: take a traffic car, then a parked one; the old car stays.
+	var first_car: VehicleBody3D = main.car
+	var victim_tc: Dictionary = main.traffic.cars[0]
+	var vnode: Node3D = victim_tc["node"]
+	player.global_position = vnode.global_position + Vector3(1.5, 0.3, 0)
+	var n_traffic: int = main.traffic.cars.size()
+	var near: Dictionary = main.drivable_near(player.global_position, 4.0)
+	check(near.get("kind", "") == "traffic", "a traffic car in reach is offered (%s)" % str(near.get("kind", "")))
+	check(main.try_enter_nearby() and main.in_car and main.car != first_car, "E takes the traffic car")
+	check(main.traffic.cars.size() == n_traffic - 1 and main.cars.size() == 2 and is_instance_valid(first_car), "stolen car leaves the traffic; the old car stays in the world")
+	check(main.car.style == victim_tc["style"], "you drive the car you took (%s)" % main.car.style)
+	main.car.linear_velocity = Vector3.ZERO
+	main.exit_car()
+	var pk: Dictionary = main.props.parked_car_near(Vector3(0, 0, 0), 10000.0)
+	check(not pk.is_empty(), "parked cars can be found")
+	player.global_position = (pk["transform"] as Transform3D).origin + Vector3(1.6, 0.3, 0)
+	var second_car: VehicleBody3D = main.car
+	check(main.try_enter_nearby() and main.car != second_car and main.car.style == pk["key"].split(":")[1], "E takes a parked car too")
+	check(main.props.parked_car_near((pk["transform"] as Transform3D).origin, 1.0).is_empty(), "the kerb copy is gone")
+	main.car.linear_velocity = Vector3.ZERO
+	main.exit_car()
+	main.car = first_car
+	player.global_position = main.spawn_point + Vector3.UP
 	# Police: patrols exist, crimes raise stars, cruisers chase, you can lose them or get busted.
 	var wn: Node = main.wanted
 	var trf: Node = main.traffic

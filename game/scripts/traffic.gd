@@ -123,6 +123,20 @@ func police_cars() -> Array[Dictionary]:
 	return out
 
 
+## Take a car out of the traffic (stolen by the player). Returns its
+## record ({style, paint, police, transform, speed}) or {} if not ours.
+func remove_car(node: Node) -> Dictionary:
+	for i in cars.size():
+		if cars[i]["node"] == node:
+			var c: Dictionary = cars[i]
+			var rec := {"style": c["style"], "paint": c.get("paint", 0), "police": c["police"],
+				"transform": (node as Node3D).global_transform, "speed": c["speed"]}
+			cars.remove_at(i)
+			node.queue_free()
+			return rec
+	return {}
+
+
 ## Remove the extra cruisers called in during a chase (keep `keep` patrols).
 func dismiss_police(keep: int) -> void:
 	var n := 0
@@ -209,7 +223,7 @@ func _spawn(edge: int, dist: float, dir: int, police: bool = false) -> void:
 	body.add_child(ray)
 	add_child(body)
 	var car := {"node": body, "edge": edge, "dist": dist, "dir": dir, "speed": 0.0, "style": style,
-		"police": police, "lights": lights, "rethink": 0.0,
+		"police": police, "lights": lights, "rethink": 0.0, "paint": paint,
 		"wheels": wheels, "ray": ray, "radius": CarMesh.wheel_radius(style), "roll": 0.0,
 		"stuck": 0.0, "pass_until": -1.0, "offset": 0.0}
 	cars.append(car)

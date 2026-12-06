@@ -147,6 +147,11 @@ versioned.
   with GPS and glowing 3D markers; best times and counts are saved per
   map. Twenty packages are hidden around each map; walk or drive onto one
   to collect it, and the count persists.
+- **Any car is yours**: E next to an AI car, a cruiser or a parked car
+  takes it (its driver is gone, it leaves the traffic or the kerb). Your
+  previous car stays where you left it and can be driven again; the
+  oldest abandoned cars beyond six disappear once out of sight. Taking a
+  car in view of a cruiser earns a star; taking a cruiser always does.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS

@@ -42,6 +42,9 @@ static var next_map := ""
 
 var player: CharacterBody3D
 var car: VehicleBody3D
+## Every drivable car in the world (the current one is `car`).
+var cars: Array[VehicleBody3D] = []
+const MAX_CARS := 6
 var rig: Node3D
 var hud: Label  # the hint lines (kept for tools); the overlay is `overlay`
 var overlay: CanvasLayer
@@ -156,26 +159,7 @@ func _ready() -> void:
 	rig.name = "CameraRig"
 	add_child(rig)
 
-	car = CarScript.new()
-	car.name = "Car"
-	car.driver_look_seed = player_look_seed
-	add_child(car)
-	car.global_transform = Transform3D(Basis(Vector3.UP, builder.spawn_yaw), builder.spawn_position + Vector3.UP * 0.6)
-	car.crashed.connect(func(severity: float, _p: Vector3) -> void: audio.impact(severity))
-	car.hit_prop.connect(func(cs: CollisionShape3D, impulse: Vector3) -> void:
-		if props != null:
-			props.knock_over(cs, impulse))
-	car.hit_pedestrian.connect(func(body: Node, vel: Vector3) -> void:
-		if pedestrians != null:
-			pedestrians.knock_down(body, vel)
-		if wanted != null and vel.length() > 3.0:
-			wanted.report("hit_pedestrian", car.global_position, true))
-	car.hit_vehicle.connect(func(_body: Node, vel: Vector3, police: bool) -> void:
-		if wanted != null and vel.length() > 4.0:
-			wanted.report("hit_police" if police else "hit_car", car.global_position, police))
-	car.hit_prop.connect(func(cs: CollisionShape3D, _impulse: Vector3) -> void:
-		if wanted != null and cs.has_meta("prop") and String(cs.get_meta("prop")["key"]).begins_with("car:"):
-			wanted.report("hit_parked_car", car.global_position))
+	car = _spawn_car("sedan", Color(0.62, 0.10, 0.09), Transform3D(Basis(Vector3.UP, builder.spawn_yaw), builder.spawn_position + Vector3.UP * 0.6))
 
 	player = PlayerScript.new()
 	player.name = "Player"
@@ -406,8 +390,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("interact"):
 		if in_car:
 			exit_car()
-		elif player.global_position.distance_to(car.global_position) < ENTER_DISTANCE:
-			enter_car()
+		else:
+			try_enter_nearby()
 	elif event.is_action_pressed("toggle_map") and minimap != null:
 		minimap.toggle_full()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if minimap.full_open else Input.MOUSE_MODE_CAPTURED
@@ -419,11 +403,104 @@ func _unhandled_input(event: InputEvent) -> void:
 		car.reset_upright(car.global_position)
 
 
+## A drivable car in the world, wired to damage, props, pedestrians and the law.
+func _spawn_car(style: String, color: Color, xf: Transform3D) -> VehicleBody3D:
+	var c: VehicleBody3D = CarScript.new()
+	c.name = "Car%d" % (cars.size() + 1)
+	c.style = style
+	c.body_color = color
+	c.driver_look_seed = player_look_seed
+	add_child(c)
+	c.global_transform = xf
+	cars.append(c)
+	c.crashed.connect(func(severity: float, _p: Vector3) -> void:
+		if c == car:
+			audio.impact(severity))
+	c.hit_prop.connect(func(cs: CollisionShape3D, impulse: Vector3) -> void:
+		if props != null:
+			props.knock_over(cs, impulse)
+		if c == car and wanted != null and cs.has_meta("prop") and String(cs.get_meta("prop")["key"]).begins_with("car:"):
+			wanted.report("hit_parked_car", c.global_position))
+	c.hit_pedestrian.connect(func(body: Node, vel: Vector3) -> void:
+		if pedestrians != null:
+			pedestrians.knock_down(body, vel)
+		if c == car and wanted != null and vel.length() > 3.0:
+			wanted.report("hit_pedestrian", c.global_position, true))
+	c.hit_vehicle.connect(func(_body: Node, vel: Vector3, police: bool) -> void:
+		if c == car and wanted != null and vel.length() > 4.0:
+			wanted.report("hit_police" if police else "hit_car", c.global_position, police))
+	# Too many abandoned cars: drop the oldest one that is out of sight.
+	while cars.size() > MAX_CARS:
+		var dropped := false
+		for i in cars.size():
+			if cars[i] != car and cars[i].global_position.distance_to(player.global_position if player else xf.origin) > 150.0:
+				cars[i].queue_free()
+				cars.remove_at(i)
+				dropped = true
+				break
+		if not dropped:
+			break
+	return c
+
+
+## The nearest thing the player could drive within `reach`:
+## {"kind": "own"|"traffic"|"parked", ...} or {}.
+func drivable_near(p: Vector3, reach: float) -> Dictionary:
+	var best := reach
+	var out := {}
+	for c in cars:
+		var d := c.global_position.distance_to(p)
+		if d < best:
+			best = d
+			out = {"kind": "own", "car": c}
+	if traffic != null:
+		for tc in traffic.cars:
+			var n: Node3D = tc["node"]
+			var d := n.global_position.distance_to(p)
+			if d < best:
+				best = d
+				out = {"kind": "traffic", "node": n, "police": tc["police"]}
+	if props != null:
+		var pk := props.parked_car_near(p, best)
+		if not pk.is_empty():
+			out = {"kind": "parked", "key": pk["key"], "index": pk["index"]}
+	return out
+
+
+## E on foot: get into the nearest car, taking it from traffic or the kerb.
+func try_enter_nearby() -> bool:
+	var found := drivable_near(player.global_position, ENTER_DISTANCE)
+	if found.is_empty():
+		return false
+	match found["kind"]:
+		"own":
+			car = found["car"]
+		"traffic":
+			var rec: Dictionary = traffic.remove_car(found["node"])
+			if rec.is_empty():
+				return false
+			var color: Color = Color(0.96, 0.96, 0.95) if rec["police"] else CarMesh.PAINTS[rec["paint"]]
+			car = _spawn_car(rec["style"], color, rec["transform"])
+			car.linear_velocity = -car.global_basis.z * rec["speed"]
+			if wanted != null:
+				wanted.report("stole_police_car" if rec["police"] else "stole_car", car.global_position, rec["police"])
+		"parked":
+			var rec: Dictionary = props.take_car(found["key"], found["index"])
+			if rec.is_empty():
+				return false
+			car = _spawn_car(rec["style"], CarMesh.PAINTS[rec["paint"]], rec["transform"])
+			if wanted != null:
+				wanted.report("stole_car", car.global_position)
+	enter_car()
+	return true
+
+
 func enter_car() -> void:
 	in_car = true
 	player.set_active(false)
 	car.set_driving(true)
 	rig.set_target(car, 7.5, 2.0, true)
+	_register_player_car()
 
 
 func exit_car() -> void:
@@ -447,8 +524,9 @@ func _register_player_car() -> void:
 
 func _process(delta: float) -> void:
 	# Safety net: anything that falls out of the world comes back to spawn.
-	if car.global_position.y < -50.0:
-		car.reset_upright(spawn_point + Vector3.UP * 2.0)
+	for c in cars:
+		if c.global_position.y < -50.0:
+			c.reset_upright(spawn_point + Vector3.UP * 2.0)
 	if player.global_position.y < -50.0:
 		player.global_position = spawn_point + Vector3.UP
 		player.velocity = Vector3.ZERO
@@ -490,7 +568,8 @@ func _process(delta: float) -> void:
 		state["prompt"] = "WRECKED   press R" if car.wrecked else ""
 	else:
 		state["hints"] = "WASD move   Shift sprint   Ctrl walk   Space jump   Mouse look   M map   Esc menu"
-		state["prompt"] = "Press E to drive" if p.distance_to(car.global_position) < ENTER_DISTANCE else ""
+		var near := drivable_near(p, ENTER_DISTANCE)
+		state["prompt"] = "" if near.is_empty() else ("Press E to drive" if near["kind"] == "own" else "Press E to take this car")
 	overlay.update(delta, state)
 	audio.state = {
 		"driving": in_car,
