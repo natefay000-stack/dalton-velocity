@@ -7,6 +7,7 @@ signal time_chosen(hour: float)
 signal map_chosen(path: String)
 signal draw_distance_chosen(factor: float)
 signal shadows_toggled(on: bool)
+signal mission_chosen(kind: String)
 
 var open := false
 var _root: Control
@@ -67,6 +68,20 @@ func _ready() -> void:
 	sh.button_pressed = true
 	sh.toggled.connect(func(on: bool) -> void: shadows_toggled.emit(on))
 	gfx.add_child(sh)
+	var jobs_label := Label.new()
+	jobs_label.text = "Jobs"
+	jobs_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(jobs_label)
+	var jobs := HBoxContainer.new()
+	jobs.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(jobs)
+	for t in [["Delivery", "delivery"], ["Checkpoint race", "race"], ["Cancel job", ""]]:
+		var b := Button.new()
+		b.text = t[0]
+		b.pressed.connect(func() -> void:
+			mission_chosen.emit(t[1])
+			close())
+		jobs.add_child(b)
 	var maps_label := Label.new()
 	maps_label.text = "Travel"
 	maps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

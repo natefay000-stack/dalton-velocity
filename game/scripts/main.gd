@@ -28,6 +28,8 @@ const PauseMenu := preload("res://scripts/pause_menu.gd")
 const Wildlife := preload("res://scripts/wildlife.gd")
 const TrafficSignals := preload("res://scripts/traffic_signals.gd")
 const Wanted := preload("res://scripts/wanted.gd")
+const Missions := preload("res://scripts/missions.gd")
+const Collectibles := preload("res://scripts/collectibles.gd")
 const Ortho := preload("res://scripts/ortho.gd")
 
 const HOME_MAPS := ["res://maps/herriman.osm", "res://maps/neighborhood.osm"]
@@ -48,6 +50,8 @@ var pause_menu: CanvasLayer
 var wildlife: Node3D = null
 var signals: Node3D = null
 var wanted: Node = null
+var missions: Node = null
+var collectibles: Node3D = null
 ## Police cruisers on patrol (0 to disable the law).
 @export var police_count := 3
 ## Deer on the open ground (0 to disable).
@@ -212,6 +216,25 @@ func _ready() -> void:
 		minimap.name = "Minimap"
 		add_child(minimap)
 		minimap.setup(_builder, map_bounds, player, traffic, pedestrians)
+		var map_name := path.get_file().get_basename()
+		missions = Missions.new()
+		missions.name = "Missions"
+		add_child(missions)
+		missions.setup(self, map_name, hash(path) + 5)
+		missions.finished.connect(func(_k: String, _t: float, _b: bool) -> void: overlay.show_notice(missions.notice))
+		pause_menu.mission_chosen.connect(func(k: String) -> void:
+			if k == "delivery":
+				missions.start_delivery()
+			elif k == "race":
+				missions.start_race()
+			else:
+				missions.cancel())
+		collectibles = Collectibles.new()
+		collectibles.name = "Collectibles"
+		add_child(collectibles)
+		collectibles.setup(_builder.occupancy, ground_height, map_name, hash(path) + 6)
+		collectibles.collected.connect(func(_i: int, n: int, total: int) -> void:
+			overlay.show_notice("PACKAGE  %d / %d" % [n, total]))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	overlay.splash(_place_name(path))
 
@@ -457,7 +480,11 @@ func _process(delta: float) -> void:
 		"gps_m": minimap.gps_distance() if minimap != null else -1.0,
 		"damage": car.damage,
 		"stars": wanted.stars if wanted != null else 0,
+		"mission": missions.text if missions != null else "",
+		"collect": ("packages %d / %d" % [collectibles.found_count(), collectibles.total()]) if collectibles != null and collectibles.total() > 0 else "",
 	}
+	if collectibles != null:
+		collectibles.check(p, delta)
 	if in_car:
 		state["hints"] = "W/S throttle/brake   A/D steer   Space handbrake   H horn   R reset   E exit   M map   Esc menu"
 		state["prompt"] = "WRECKED   press R" if car.wrecked else ""

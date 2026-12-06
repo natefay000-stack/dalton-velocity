@@ -13,6 +13,10 @@ var gps: Label
 var stars: Label
 var busted: Label
 var _busted_time := -1.0
+var mission: Label
+var collect: Label
+var notice: Label
+var _notice_time := -1.0
 var damage_bar: ColorRect
 var damage_fill: ColorRect
 
@@ -76,6 +80,25 @@ func _ready() -> void:
 	busted.text = "BUSTED"
 	busted.add_theme_color_override("font_color", Color(0.3, 0.5, 1.0))
 	busted.visible = false
+	mission = _label(Vector2.ZERO, 15, HORIZONTAL_ALIGNMENT_CENTER)
+	mission.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mission.offset_left = -300
+	mission.offset_right = -16
+	mission.offset_top = 294
+	collect = _label(Vector2.ZERO, 14, HORIZONTAL_ALIGNMENT_RIGHT)
+	collect.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	collect.offset_left = -246
+	collect.offset_right = -16
+	collect.offset_top = 316
+	collect.add_theme_color_override("font_color", Color(1.0, 0.8, 0.3))
+	notice = _label(Vector2.ZERO, 40, HORIZONTAL_ALIGNMENT_CENTER)
+	notice.set_anchors_preset(Control.PRESET_CENTER)
+	notice.offset_left = -400
+	notice.offset_right = 400
+	notice.offset_top = -120
+	notice.offset_bottom = -60
+	notice.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	notice.visible = false
 	damage_bar = ColorRect.new()
 	damage_bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	damage_bar.offset_left = -220
@@ -127,6 +150,14 @@ func _label(pos: Vector2, size: int, align: int) -> Label:
 	l.horizontal_alignment = align
 	add_child(l)
 	return l
+
+
+## A line of gold text in the middle for a few seconds (job done, pickup).
+func show_notice(text: String) -> void:
+	notice.text = text
+	notice.visible = true
+	notice.modulate.a = 1.0
+	_notice_time = 0.0
 
 
 ## Big blue BUSTED for a few seconds.
@@ -183,6 +214,14 @@ func update(delta: float, state: Dictionary) -> void:
 	if driving:
 		speedo.text = "%d" % roundi(absf(state.get("speed_ms", 0.0)) * 3.6)
 
+	mission.text = state.get("mission", "")
+	collect.text = state.get("collect", "")
+	if _notice_time >= 0.0:
+		_notice_time += delta
+		notice.modulate.a = clampf(1.0 - (_notice_time - 3.0) / 1.0, 0.0, 1.0)
+		if _notice_time > 4.0:
+			_notice_time = -1.0
+			notice.visible = false
 	var n: int = state.get("stars", 0)
 	stars.text = "" if n == 0 else "★".repeat(n) + "☆".repeat(3 - n)
 	if _busted_time >= 0.0:

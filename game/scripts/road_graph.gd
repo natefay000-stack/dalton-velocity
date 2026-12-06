@@ -45,6 +45,14 @@ func _link(a: int, b: int) -> void:
 	_edges.append([a, b])
 
 
+## A random point on the network.
+func random_point(rng: RandomNumberGenerator) -> Vector2:
+	if _edges.is_empty():
+		return Vector2.ZERO
+	var e: Array = _edges[rng.randi() % _edges.size()]
+	return _nodes[e[0]].lerp(_nodes[e[1]], rng.randf())
+
+
 ## Nearest point on the network to `p`: [point, edge index, t along edge].
 func nearest(p: Vector2) -> Array:
 	var best := INF

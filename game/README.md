@@ -142,6 +142,11 @@ versioned.
   110 m clear of every cruiser for 18 s and a star drops; stop next to
   one for 2.5 s and you're busted: back to the spawn, car repaired, six
   hours gone.
+- **Jobs** from the pause menu: a delivery to a front door across the
+  neighbourhood, or a five-checkpoint race along the roads, both timed,
+  with GPS and glowing 3D markers; best times and counts are saved per
+  map. Twenty packages are hidden around each map; walk or drive onto one
+  to collect it, and the count persists.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS
@@ -215,6 +220,11 @@ scripts/hud.gd             title card, street banner, speedometer, clock, hints
 scripts/pause_menu.gd      Esc menu: resume, controls, time of day, quit
 scripts/audio.gd           procedural engine/wind/footsteps/birds/crickets/horn
 scripts/wildlife.gd        deer that graze and flee, birds overhead
+scripts/traffic_signals.gd traffic lights at major junctions
+scripts/wanted.gd          stars, witnesses, chase, bust
+scripts/missions.gd        delivery and race jobs, timers, best times
+scripts/collectibles.gd    hidden packages
+scripts/save_state.gd      per-map JSON save under user://
 scripts/ortho.gd           aerial photo: ground texture, roof colours, canopy/lawn tests
 tools/fetch_imagery.py     USGS orthophoto mosaic + pool detection
 tools/fetch_parcels.py     Utah SGID parcels (or a GeoJSON file) -> parcel=yes ways

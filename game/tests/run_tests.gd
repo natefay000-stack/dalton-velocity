@@ -919,6 +919,9 @@ func test_daylight() -> void:
 
 
 func test_gameplay() -> void:
+	var stale_save: String = load("res://scripts/save_state.gd").path_for("sample")
+	if FileAccess.file_exists(stale_save):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(stale_save))
 	var main: Node3D = load("res://main.tscn").instantiate()
 	main.map_path = "res://maps/sample.osm"  # not whatever map is installed locally
 	root.add_child(main)
@@ -1144,6 +1147,56 @@ func test_gameplay() -> void:
 			launched = true
 	player.on_trampoline = false
 	check(launched, "trampoline bounces the player")
+	# Jobs: a delivery and a race, timed, with best times saved; packages to find.
+	var ms: Node = main.missions
+	var save_path: String = load("res://scripts/save_state.gd").path_for("sample")
+	if FileAccess.file_exists(save_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	ms.save = {}
+	var done := []
+	ms.finished.connect(func(k: String, t: float, b: bool) -> void: done.append([k, t, b]))
+	check(ms.start_delivery(), "delivery job starts")
+	check(ms.kind == "delivery" and ms.targets.size() == 1 and main.minimap.has_waypoint and ms.text.begins_with("Delivery"), "delivery sets the GPS and HUD line (%s)" % ms.text)
+	var dp: Vector2 = ms.targets[0]
+	check(dp.distance_to(Vector2(player.global_position.x, player.global_position.z)) >= 150.0, "delivery target is across the neighbourhood")
+	player.global_position = Vector3(dp.x, 0.5, dp.y)
+	for i in 10:
+		await process_frame
+	check(done.size() == 1 and done[0][0] == "delivery" and done[0][2] == true and ms.kind == "", "arriving completes the delivery (%s)" % str(done))
+	check(FileAccess.file_exists(save_path) and load("res://scripts/save_state.gd").load_for("sample").has("best_delivery"), "best delivery time saved to disk")
+	check(ms.start_race(), "race starts")
+	check(ms.targets.size() >= 3 and ms._markers.size() == ms.targets.size(), "race has %d checkpoints with markers" % ms.targets.size())
+	var cps: Array = ms.targets.duplicate()
+	for cp in cps:
+		player.global_position = Vector3(cp.x, 0.5, cp.y)
+		for i in 6:
+			await process_frame
+	check(done.size() == 2 and done[1][0] == "race" and ms._markers.is_empty(), "driving through every checkpoint finishes the race (%s)" % str(done.size()))
+	var first_time: float = done[1][1]
+	check(ms.start_race(), "second race starts")
+	ms.elapsed = first_time + 30.0  # slower this time
+	cps = ms.targets.duplicate()
+	for cp in cps:
+		player.global_position = Vector3(cp.x, 0.5, cp.y)
+		for i in 6:
+			await process_frame
+	check(done.size() == 3 and done[2][2] == false and absf(float(ms.save["best_race"]) - first_time) < 0.01, "a slower race keeps the old best")
+	check(ms.start_delivery() and ms.kind == "delivery", "a new job can start")
+	ms.cancel()
+	check(ms.kind == "" and not main.minimap.has_waypoint and ms._markers.is_empty(), "cancel clears the job")
+	var col: Node3D = main.collectibles
+	check(col.total() == 20 and col.found_count() == 0, "20 packages hidden (%d)" % col.total())
+	var bad_spots := 0
+	for cpos in col.positions:
+		if not main._builder.occupancy.is_free(cpos.x, cpos.z, 1.0, Occupancy.BUILDING | Occupancy.ROAD | Occupancy.WATER):
+			bad_spots += 1
+	check(bad_spots == 0, "packages sit on open ground")
+	col.check(col.positions[3], 0.016)
+	check(col.found_count() == 1 and col.found.has(3), "walking onto a package collects it")
+	var reloaded: Dictionary = load("res://scripts/save_state.gd").load_for("sample")
+	var saved_col: Array = reloaded.get("collectibles", [])
+	check(saved_col.size() == 1 and int(saved_col[0]) == 3 and reloaded.has("best_race"), "progress persists in the save (%s)" % str(reloaded.keys()))
+	player.global_position = main.spawn_point + Vector3.UP
 	# Police: patrols exist, crimes raise stars, cruisers chase, you can lose them or get busted.
 	var wn: Node = main.wanted
 	var trf: Node = main.traffic
@@ -1156,14 +1209,14 @@ func test_gameplay() -> void:
 	wn.tick(0.1, car.global_position, 0.0, true)
 	check(trf.chase_pos != null, "cruisers switch to the chase")
 	var d0: float = wn.nearest_police(car.global_position)
+	var dmin := d0
 	for i in 1440:
 		wn.tick(1.0 / 120.0, car.global_position, 0.0, true)
 		await physics_frame
-	var d1: float = wn.nearest_police(car.global_position)
-	if not (d1 < d0 or d1 < 40.0):
-		for pc in trf.police_cars():
-			print("COP edge ", pc["edge"], " dir ", pc["dir"], " speed %.1f" % pc["speed"], " dist %.0f" % (pc["node"] as Node3D).global_position.distance_to(car.global_position), " stuck ", pc["stuck"])
-	check(d1 < d0 or d1 < 40.0, "cruisers close in (%.0f m -> %.0f m)" % [d0, d1])
+		dmin = minf(dmin, wn.nearest_police(car.global_position))
+	check(dmin < 40.0 or dmin < d0 * 0.5, "cruisers close in (%.0f m -> nearest %.0f m)" % [d0, dmin])
+	if wn.stars == 0:
+		wn.report("hit_pedestrian", car.global_position, true)  # busted during the chase: start over
 	# Red light with a witness.
 	var sig: Node3D = main.signals
 	var jkey = sig.junctions.keys()[0]

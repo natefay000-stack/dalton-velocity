@@ -315,6 +315,11 @@ func _drive(c: Dictionary, delta: float) -> void:
 				remaining = e["length"] - c["dist"] if c["dir"] > 0 else c["dist"]
 	var target: float = CHASE_SPEED if chasing else e["limit"]
 	target = minf(target, (6.0 if chasing else 3.0) + remaining * (1.2 if chasing else 0.6))
+	if chasing:
+		# Pull up beside the target instead of racing past.
+		var dgoal: float = (c["node"] as Node3D).global_position.distance_to(chase_pos)
+		if dgoal < 25.0:
+			target = minf(target, maxf(0.0, (dgoal - 5.0) * 0.8))
 	# Red light ahead: stop at the line (about 4 m short of the junction).
 	var red_stop := false
 	if signals != null and remaining < 30.0 and not chasing:
@@ -336,8 +341,26 @@ func _drive(c: Dictionary, delta: float) -> void:
 	var passing: bool = c["pass_until"] > 0.0 and (c["pass_until"] - c["dist"]) * c["dir"] > 0.0
 	if ray.is_colliding():
 		var gap := ray.get_collision_point().distance_to(ray.global_position)
+		if chasing and not passing and gap > 3.0:
+			# Straight round whatever is in the way.
+			c["pass_until"] = c["dist"] + c["dir"] * 40.0
+			passing = true
 		if not passing or gap < 2.5:
 			target = minf(target, maxf(0.0, (gap - FOLLOW_GAP) * 1.2))
+	# Civilians pull over and slow for a cruiser coming up behind them.
+	var yielding := false
+	if not c["police"] and chase_pos != null:
+		var me: Node3D = c["node"]
+		var fwd3 := -me.global_basis.z
+		for pc in cars:
+			if not pc["police"]:
+				continue
+			var rel: Vector3 = (pc["node"] as Node3D).global_position - me.global_position
+			if rel.length() < 28.0 and rel.dot(fwd3) < 0.0:
+				yielding = true
+				break
+	if yielding:
+		target = minf(target, 2.5)
 	# Blocked for a while (parked car, stopped player): pull toward the
 	# centre line and go around.
 	if c["speed"] < 0.3 and ray.is_colliding() and not red_stop:
@@ -353,8 +376,9 @@ func _drive(c: Dictionary, delta: float) -> void:
 	else:
 		c["stuck"] = 0.0
 	if passing and not red_stop:
-		target = maxf(target, 2.0)
-	c["offset"] = move_toward(c["offset"], -1.5 if passing else 0.0, delta * 1.2)
+		target = maxf(target, 10.0 if chasing else 2.0)
+	var want_offset := -1.5 if passing else (1.4 if yielding else 0.0)
+	c["offset"] = move_toward(c["offset"], want_offset, delta * (3.0 if chasing else 1.2))
 	if target > c["speed"]:
 		c["speed"] = minf(target, c["speed"] + ACCEL * delta)
 	else:
@@ -385,14 +409,19 @@ func _next_edge(c: Dictionary) -> void:
 		var out: Vector2 = (npts[npts.size() - 2] - npts[npts.size() - 1]).normalized() if o[1] else (npts[1] - npts[0]).normalized()
 		best.append(o)
 		if c["police"] and chase_pos != null:
-			# Head for the target: weight by how much closer the far end gets us.
+			# Head for the target: remember how much closer each exit's far end gets us.
 			var far_end: Vector2 = npts[0] if o[1] else npts[npts.size() - 1]
 			var goal := Vector2(chase_pos.x, chase_pos.z)
-			var here_d: float = goal.distance_to(pts[pts.size() - 1] if at_end else pts[0])
-			var gain: float = here_d - goal.distance_to(far_end)
-			weights.append(0.2 + 6.0 * clampf(gain / maxf(here_d, 1.0) + 0.5, 0.0, 1.5))
+			weights.append(-goal.distance_to(far_end))  # higher = better, resolved below
 		else:
 			weights.append(1.0 + 3.0 * maxf(0.0, heading.dot(out)))  # prefer straight on
+	if c["police"] and chase_pos != null and not best.is_empty():
+		# Take the exit that ends nearest the target (a little slack keeps ties random).
+		var top := -INF
+		for w in weights:
+			top = maxf(top, w)
+		for i in weights.size():
+			weights[i] = 40.0 if weights[i] >= top - 5.0 else 0.2
 	if best.is_empty():
 		c["dir"] = -c["dir"]  # dead end: U-turn
 		c["dist"] = clampf(c["dist"], 0.0, e["length"])
