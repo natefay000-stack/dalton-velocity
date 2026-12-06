@@ -32,6 +32,8 @@ const Missions := preload("res://scripts/missions.gd")
 const Collectibles := preload("res://scripts/collectibles.gd")
 const Weather := preload("res://scripts/weather.gd")
 const Surfaces := preload("res://scripts/surfaces.gd")
+const SaveState := preload("res://scripts/save_state.gd")
+const AUTOSAVE_S := 20.0
 const Ortho := preload("res://scripts/ortho.gd")
 
 const HOME_MAPS := ["res://maps/herriman.osm", "res://maps/neighborhood.osm"]
@@ -58,6 +60,8 @@ var wanted: Node = null
 var missions: Node = null
 var collectibles: Node3D = null
 var weather: Node3D = null
+var _autosave := AUTOSAVE_S
+var _map_name := ""
 ## Police cruisers on patrol (0 to disable the law).
 @export var police_count := 3
 ## Deer on the open ground (0 to disable).
@@ -236,6 +240,11 @@ func _ready() -> void:
 			overlay.show_notice("PACKAGE  %d / %d" % [n, total]))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	overlay.splash(_place_name(path))
+	_map_name = path.get_file().get_basename()
+	pause_menu.quit_requested.connect(func() -> void:
+		save_session()
+		get_tree().quit())
+	restore_session()
 
 
 ## Arrested: the car goes back to the spawn repaired, stars are gone.
@@ -301,8 +310,64 @@ static func available_maps() -> Array:
 	return out
 
 
+## Where you are, what you drive, the clock and the sky: written to the
+## map's save every AUTOSAVE_S seconds, on quit and on travel.
+func save_session() -> void:
+	if _map_name == "" or car == null:
+		return
+	var data := SaveState.load_for(_map_name)
+	var xf := car.global_transform
+	data["resume"] = {
+		"in_car": in_car,
+		"player": [player.global_position.x, player.global_position.y, player.global_position.z],
+		"car": {"style": car.style, "color": car.body_color.to_html(false),
+			"origin": [xf.origin.x, xf.origin.y, xf.origin.z], "yaw": car.global_rotation.y,
+			"damage": car.damage},
+		"hour": daylight.hour,
+		"weather": weather.mode if weather != null else "clear",
+		"weather_auto": weather.auto if weather != null else true,
+	}
+	SaveState.save_for(_map_name, data)
+
+
+## Pick up where the last session on this map left off, if it saved.
+func restore_session() -> bool:
+	var data := SaveState.load_for(_map_name)
+	if not data.has("resume"):
+		return false
+	var r: Dictionary = data["resume"]
+	var c: Dictionary = r.get("car", {})
+	if c.has("origin"):
+		var o: Array = c["origin"]
+		var xf := Transform3D(Basis(Vector3.UP, float(c.get("yaw", 0.0))), Vector3(o[0], o[1], o[2]) + Vector3.UP * 0.3)
+		var style := String(c.get("style", "sedan"))
+		var color := Color.html(String(c.get("color", "9e1917")))
+		var same_color := absf(color.r - car.body_color.r) + absf(color.g - car.body_color.g) + absf(color.b - car.body_color.b) < 0.02
+		if style != car.style or not same_color:
+			car = _spawn_car(style, color, xf)
+		else:
+			car.global_transform = xf
+			car.linear_velocity = Vector3.ZERO
+			car.angular_velocity = Vector3.ZERO
+		if float(c.get("damage", 0.0)) > 0.0:
+			car.take_damage(float(c["damage"]), -car.global_basis.z * 10.0)
+	daylight.hour = float(r.get("hour", daylight.hour))
+	if weather != null:
+		if bool(r.get("weather_auto", true)):
+			weather.set_auto()
+		weather.set_mode(String(r.get("weather", "clear")), not bool(r.get("weather_auto", true)))
+	var pp: Array = r.get("player", [])
+	if pp.size() == 3:
+		player.global_position = Vector3(pp[0], pp[1], pp[2]) + Vector3.UP * 0.2
+		player.velocity = Vector3.ZERO
+	if bool(r.get("in_car", false)):
+		enter_car()
+	return true
+
+
 ## Reload the scene on another map.
 func travel_to(path: String) -> void:
+	save_session()
 	next_map = path
 	get_tree().paused = false
 	get_tree().reload_current_scene()
@@ -578,6 +643,10 @@ func _process(delta: float) -> void:
 	}
 	if collectibles != null:
 		collectibles.check(p, delta)
+	_autosave -= delta
+	if _autosave <= 0.0:
+		_autosave = AUTOSAVE_S
+		save_session()
 	if weather != null:
 		car.grip = weather.grip()
 		audio.rain = weather.intensity if weather.mode == "rain" else 0.0

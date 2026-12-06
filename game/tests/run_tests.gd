@@ -1245,6 +1245,26 @@ func test_gameplay() -> void:
 	var saved_col: Array = reloaded.get("collectibles", [])
 	check(saved_col.size() == 1 and int(saved_col[0]) == 3 and reloaded.has("best_race"), "progress persists in the save (%s)" % str(reloaded.keys()))
 	player.global_position = main.spawn_point + Vector3.UP
+	# Resume: a session save restores car, clock, weather and position on the next launch.
+	main.weather.set_mode("overcast")
+	main.daylight.hour = 21.25
+	car.global_position = Vector3(40, 0.5, -60)
+	player.global_position = Vector3(44, 0.3, -60)
+	main.save_session()
+	var saved_resume: Dictionary = load("res://scripts/save_state.gd").load_for("sample").get("resume", {})
+	check(saved_resume.get("weather", "") == "overcast" and absf(float(saved_resume.get("hour", 0.0)) - 21.25) < 0.01, "session saved with clock and weather")
+	main.daylight.hour = 8.0
+	main.weather.set_mode("clear")
+	player.global_position = Vector3.ZERO
+	car.global_position = Vector3.ZERO
+	check(main.restore_session(), "a saved session is picked up")
+	check(absf(main.daylight.hour - 21.25) < 0.01 and main.weather.mode == "overcast" and car.global_position.distance_to(Vector3(40, 0.8, -60)) < 1.0 and player.global_position.distance_to(Vector3(44, 0.5, -60)) < 1.0, "clock, weather, car and player come back (%s)" % car.global_position)
+	main.daylight.hour = 10.0
+	main.weather.set_mode("clear")
+	for i in 120:
+		main.weather._process(2.0)
+	player.global_position = main.spawn_point + Vector3.UP
+	car.reset_upright(main.spawn_point + Vector3.UP + Basis(Vector3.UP, main.rig.yaw) * Vector3(3.0, 0.0, 0.0))
 	# Weather: rain greys the sky, wets the road and cuts grip; clear restores.
 	var wx: Node3D = main.weather
 	var road_mat: StandardMaterial3D = load("res://scripts/surfaces.gd").material("road")

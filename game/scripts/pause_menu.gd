@@ -9,6 +9,7 @@ signal draw_distance_chosen(factor: float)
 signal shadows_toggled(on: bool)
 signal mission_chosen(kind: String)
 signal weather_chosen(mode: String)
+signal quit_requested
 
 var open := false
 var _root: Control
@@ -112,7 +113,7 @@ func _ready() -> void:
 		"Esc / Start  this menu",
 	])
 	box.add_child(_controls)
-	_button(box, "Quit", func() -> void: get_tree().quit())
+	_button(box, "Quit", func() -> void: quit_requested.emit())
 
 
 func _button(parent: Node, text: String, on_press: Callable) -> void:

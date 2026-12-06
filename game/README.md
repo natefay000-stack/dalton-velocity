@@ -158,6 +158,9 @@ versioned.
   menu. Clouds dim the sun and grey the sky, rain streaks past, wets the
   roads to a shine and cuts tyre grip, thunder rolls now and then; snow
   drifts down and is slipperier still.
+- **Resume**: every 20 s, on Quit and on Travel the game saves where you
+  are, which car you have and its damage, the clock and the weather for
+  that map, and the next launch picks up there.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS
