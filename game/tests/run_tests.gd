@@ -867,6 +867,33 @@ func test_signals() -> void:
 	check(wk["wait"] == 0.0 and wk["dist"] > 1.0, "walker crosses on the walk phase (dist %.1f)" % wk["dist"])
 	peds2.queue_free()
 	sig2.queue_free()
+	# Light rail: rail ways join into a line and a train shuttles along it, pausing at stops.
+	var rails: Array[Dictionary] = []
+	rails.append({"pts": PackedVector2Array([Vector2(0, 0), Vector2(200, 0)]), "name": "Red Line", "kind": "light_rail"})
+	rails.append({"pts": PackedVector2Array([Vector2(200, 0), Vector2(400, 0), Vector2(400, 150)]), "name": "", "kind": "light_rail"})
+	rails.append({"pts": PackedVector2Array([Vector2(-150, 0), Vector2(0, 0)]), "name": "", "kind": "light_rail"})
+	rails.append({"pts": PackedVector2Array([Vector2(900, 900), Vector2(950, 900)]), "name": "stub", "kind": "light_rail"})
+	var trn: Node3D = load("res://scripts/trains.gd").new()
+	root.add_child(trn)
+	trn.setup(rails, func(_x, _z): return 0.0, 2)
+	var tl: Array = trn.lines()
+	check(tl.size() == 2 and absf(tl[0]["length"] - 700.0) < 1.0 and tl[0]["name"] == "Red Line", "rail ways join end to end into one 700 m line (%d lines)" % tl.size())
+	check(trn.trains.size() == 1, "one train on the long line, none on the 50 m stub")
+	var tr0: Dictionary = trn.trains[0]
+	var start_d: float = tr0["dist"]
+	var moved_max := 0.0
+	var paused := false
+	for i in 2400:
+		await physics_frame
+		moved_max = maxf(moved_max, absf(tr0["dist"] - start_d))
+		if tr0["stopped"] > 0.0:
+			paused = true
+	check(moved_max > 60.0 and paused, "train runs the line and pauses at stops (%.0f m)" % moved_max)
+	var lead: Node3D = tr0["cars"][0]
+	var second: Node3D = tr0["cars"][1]
+	check(absf(lead.global_position.distance_to(second.global_position) - 24.6) < 1.0, "two coupled cars")
+	check(tr0["node"].has_meta("train") and tr0["node"] is AnimatableBody3D, "train is a solid body")
+	trn.queue_free()
 	# One-way street: a two-edge loop where one edge is one-way; no car ever drives it backwards.
 	var roads: Array[Dictionary] = []
 	var a_pts := PackedVector2Array([Vector2(0, 0), Vector2(100, 0)])

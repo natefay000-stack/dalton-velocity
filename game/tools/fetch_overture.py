@@ -407,7 +407,22 @@ def _name(row: dict[str, Any]) -> str:
 def add_roads(osm: OsmWriter, rows: list[dict[str, Any]], bbox: Bbox) -> int:
     count = 0
     for row in rows:
-        if row.get("subtype") != "road" or not row.get("geometry"):
+        if not row.get("geometry"):
+            continue
+        if row.get("subtype") == "rail":
+            # Light rail (Trax) and other tracks: railway=* ways.
+            kind, parts = parse_wkb(row["geometry"])
+            if kind != "line":
+                continue
+            tags = {"railway": "light_rail" if row.get("class") == "light_rail" else "rail"}
+            if _name(row):
+                tags["name"] = _name(row)
+            for part in parts:
+                for piece in clip_line(part, bbox):
+                    osm.way(piece, tags)
+                    count += 1
+            continue
+        if row.get("subtype") != "road":
             continue
         cls = row.get("class") or "unknown"
         highway = ROAD_CLASSES.get(row.get("subclass") or "", None) or ROAD_CLASSES.get(cls)

@@ -25,6 +25,7 @@ const C_PLAYER := Color(0.10, 0.45, 0.95)
 const C_TRAFFIC := Color(0.85, 0.15, 0.15)
 const C_PED := Color(0.95, 0.65, 0.10)
 const C_ROUTE := Color(0.65, 0.35, 0.95)
+const C_RAIL := Color(0.35, 0.35, 0.38)
 const C_WAYPOINT := Color(0.95, 0.25, 0.65)
 
 var bounds := Rect2()
@@ -231,6 +232,14 @@ func _draw_world(c: Node2D, builder: MapBuilder) -> void:
 
 
 func _draw_roads(c: Node2D, builder: MapBuilder) -> void:
+	for rl in builder.rail_list:
+		var rp: PackedVector2Array = rl["pts"]
+		if rp.size() < 2:
+			continue
+		var rline := PackedVector2Array()
+		for p in rp:
+			rline.append(to_px(p))
+		c.draw_polyline(rline, C_RAIL, 2.0, true)
 	for r in builder.road_list:
 		var pts: PackedVector2Array = r["pts"]
 		if pts.size() < 2:

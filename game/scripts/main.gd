@@ -34,6 +34,7 @@ const Weather := preload("res://scripts/weather.gd")
 const Surfaces := preload("res://scripts/surfaces.gd")
 const SaveState := preload("res://scripts/save_state.gd")
 const SkidMarks := preload("res://scripts/skid_marks.gd")
+const Trains := preload("res://scripts/trains.gd")
 const AUTOSAVE_S := 20.0
 const Ortho := preload("res://scripts/ortho.gd")
 
@@ -63,6 +64,7 @@ var collectibles: Node3D = null
 var weather: Node3D = null
 var _autosave := AUTOSAVE_S
 var skid_marks: MultiMeshInstance3D
+var trains: Node3D = null
 var _map_name := ""
 ## Police cruisers on patrol (0 to disable the law).
 @export var police_count := 3
@@ -152,6 +154,11 @@ func _ready() -> void:
 		add_child(wanted)
 		wanted.setup(traffic if police_count > 0 else null, police_count)
 		wanted.busted.connect(_on_busted)
+		if not builder.rail_list.is_empty():
+			trains = Trains.new()
+			trains.name = "Trains"
+			add_child(trains)
+			trains.setup(builder.rail_list, ground_height, hash(path) + 8)
 		if deer_count > 0:
 			wildlife = Wildlife.new()
 			wildlife.name = "Wildlife"

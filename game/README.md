@@ -61,7 +61,10 @@ python3 game/tools/fetch_overture.py --bbox 40.748 -111.905 40.772 -111.878 -o g
 Any other `.osm` dropped into `game/maps/` shows up there too. Downtown
 brings traffic lights at every major junction (AI traffic waits on red),
 one-way streets the AI respects, storefronts with awnings on commercial
-buildings and plain entrances on office and apartment blocks.
+buildings, plain entrances on office and apartment blocks, and the Trax
+light rail: the fetcher writes the Red, Blue and Green Line tracks, the
+builder lays ballast and rails, and two-car trains shuttle along each
+line, pausing at stops. They are solid: do not park on the tracks.
 
 **Then the lot lines** (Utah SGID parcels, public):
 
@@ -245,6 +248,7 @@ scripts/collectibles.gd    hidden packages
 scripts/save_state.gd      per-map JSON save under user://
 scripts/weather.gd         clear / overcast / rain / snow, wet roads, grip
 scripts/skid_marks.gd      ring buffer of tyre marks on the road
+scripts/trains.gd          light rail lines joined from rail ways, shuttling trains
 scripts/ortho.gd           aerial photo: ground texture, roof colours, canopy/lawn tests
 tools/fetch_imagery.py     USGS orthophoto mosaic + pool detection
 tools/fetch_parcels.py     Utah SGID parcels (or a GeoJSON file) -> parcel=yes ways

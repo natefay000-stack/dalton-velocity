@@ -114,6 +114,11 @@ var facades := true
 var occupancy: Occupancy = Occupancy.new()
 ## {pts, highway, width, name, service} for every road/path ribbon.
 var road_list: Array[Dictionary] = []
+## Rail lines as {pts, name, kind} (railway=* ways), for the trains.
+var rail_list: Array[Dictionary] = []
+const RAIL_GAUGE := 1.435
+const COLOR_RAIL := Color(0.55, 0.55, 0.58)
+const COLOR_BALLAST := Color(0.30, 0.29, 0.28)
 ## {ring (PackedVector2Array), rect, front (edge index or -1), height} per building.
 var building_list: Array[Dictionary] = []
 ## {ring, kind} for parks, grass, forest etc. (not water).
@@ -240,6 +245,13 @@ func build(data: OsmData, terrain: Terrain = null) -> Node3D:
 	var center := data.bounds.get_center()
 	for way in data.ways:
 		var tags: Dictionary = way["tags"]
+		if tags.has("railway") and tags["railway"] in ["light_rail", "rail", "tram"]:
+			var rpts := data.way_points(way)
+			if rpts.size() >= 2:
+				_add_rail(rpts)
+				rail_list.append({"pts": rpts, "name": tags.get("name", ""), "kind": tags["railway"]})
+				stats["rails"] = stats.get("rails", 0) + 1
+			continue
 		if not (tags.has("highway") and ROAD_WIDTHS.has(tags["highway"]) and tags.get("area") != "yes"):
 			continue
 		var pts := data.way_points(way)
@@ -515,6 +527,15 @@ func _add_road(st: SurfaceTool, pts: PackedVector2Array, hw: String, width: floa
 	if hw in EDGE_LINE_TYPES:
 		for side in [-1.0, 1.0]:
 			_add_ribbon(_paving, _offset_polyline(pts, side * (half - 0.35)), 0.1, MARKING_Y, COLOR_LANE_WHITE)
+
+
+## A track: dark ballast strip with two steel rails on it.
+func _add_rail(pts: PackedVector2Array) -> void:
+	if _terrain != null:
+		pts = _subdivide(pts, DRAPE_STEP)
+	_add_ribbon(_paving, pts, 3.0, ROAD_Y + 0.01, COLOR_BALLAST)
+	for side in [-1.0, 1.0]:
+		_add_ribbon(_paving, _offset_polyline(pts, side * RAIL_GAUGE * 0.5), 0.08, ROAD_Y + 0.05, COLOR_RAIL)
 
 
 ## Polyline shifted sideways by `offset` (positive = left of travel),
