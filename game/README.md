@@ -161,6 +161,8 @@ versioned.
 - **Resume**: every 20 s, on Quit and on Travel the game saves where you
   are, which car you have and its damage, the clock and the weather for
   that map, and the next launch picks up there.
+- **Driving feel**: brake lights, reverse lamps, a handbrake that lets
+  the rear step out, tyre smoke and skid marks left on the road.
 - **A visible driver** (your character) when you're in the car.
 - **Game feel**: a title card naming the place on load, a street-name
   banner when you turn onto a new street, speedometer, clock, GPS
@@ -240,6 +242,7 @@ scripts/missions.gd        delivery and race jobs, timers, best times
 scripts/collectibles.gd    hidden packages
 scripts/save_state.gd      per-map JSON save under user://
 scripts/weather.gd         clear / overcast / rain / snow, wet roads, grip
+scripts/skid_marks.gd      ring buffer of tyre marks on the road
 scripts/ortho.gd           aerial photo: ground texture, roof colours, canopy/lawn tests
 tools/fetch_imagery.py     USGS orthophoto mosaic + pool detection
 tools/fetch_parcels.py     Utah SGID parcels (or a GeoJSON file) -> parcel=yes ways

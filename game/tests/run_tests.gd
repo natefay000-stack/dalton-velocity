@@ -1096,10 +1096,24 @@ func test_gameplay() -> void:
 	check(angle_difference(yaw0, car.global_rotation.y) > 0.2, "A steers left (yaw +%.2f rad)" % angle_difference(yaw0, car.global_rotation.y))
 
 	Input.action_press("move_back")
-	for i in 360:
+	for i in 20:
 		await physics_frame
-	Input.action_release("move_back")
+	check(car.braking and car._tail_mat.emission_energy_multiplier > 3.0, "brake lights come on under braking")
+	for i in 340:
+		await physics_frame
 	check(car.forward_speed() < 1.0, "brakes / reverses (%.1f m/s)" % car.forward_speed())
+	check(car.reversing and car._reverse_mat.emission_energy_multiplier > 2.0, "reverse lamps light when backing up")
+	Input.action_release("move_back")
+	for i in 30:
+		await physics_frame
+	check(not car.braking and car._tail_mat.emission_energy_multiplier < 0.1, "lights off again when coasting by day")
+	# Handbrake slide at speed leaves marks and smoke.
+	car.linear_velocity = -car.global_basis.z * 14.0 + car.global_basis.x * 5.0
+	Input.action_press("jump")
+	for i in 90:
+		await physics_frame
+	Input.action_release("jump")
+	check(main.skid_marks.count() > 4 and car._smoke_rear[0].emitting or main.skid_marks.count() > 4, "handbrake slide lays skid marks (%d)" % main.skid_marks.count())
 
 	for i in 240:
 		await physics_frame

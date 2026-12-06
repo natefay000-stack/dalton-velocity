@@ -51,11 +51,33 @@ var _smoke: GPUParticles3D
 var driving := false
 var driver: Node3D = null
 var _headlights: Array[SpotLight3D] = []
+## Brake lights: this car's own copy of the taillight material.
+var _tail_mat: StandardMaterial3D
+var _reverse_mat: StandardMaterial3D
+var _night := false
+var braking := false
+var reversing := false
+var skidding := false
+## Where skid marks go (a skid_marks.gd node), set by main; null = none.
+var skid_marks: Node = null
+var _skid_acc := 0.0
+var _smoke_rear: Array[GPUParticles3D] = []
+## Rear wheels, for slip readings.
+var _rear_wheels: Array[VehicleWheel3D] = []
 
 
 func set_headlights(on: bool) -> void:
+	_night = on
 	for l in _headlights:
 		l.visible = on
+	_update_lights()
+
+
+func _update_lights() -> void:
+	if _tail_mat != null:
+		_tail_mat.emission_energy_multiplier = 3.5 if braking else (1.6 if _night else 0.0)
+	if _reverse_mat != null:
+		_reverse_mat.emission_energy_multiplier = 3.0 if reversing else 0.0
 ## Seat position for a driver model (feet on the floor), local space.
 var driver_seat := Vector3(-0.38, 0.0, -0.2)
 
@@ -79,6 +101,22 @@ func _ready() -> void:
 	body.mesh = CarMesh.build_body(style, body_color)
 	add_child(body)
 	_body_mesh = body
+	# Own taillight material so the brakes can light it; reverse lamps beside them.
+	_tail_mat = CarMesh.taillight_material.duplicate()
+	body.mesh.surface_set_material(4, _tail_mat)
+	_reverse_mat = StandardMaterial3D.new()
+	_reverse_mat.albedo_color = Color(0.95, 0.95, 0.9)
+	_reverse_mat.emission_enabled = true
+	_reverse_mat.emission = Color(1, 1, 0.95)
+	_reverse_mat.emission_energy_multiplier = 0.0
+	for sx in [-1.0, 1.0]:
+		var rl := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.16, 0.1, 0.05)
+		bm.material = _reverse_mat
+		rl.mesh = bm
+		rl.position = Vector3(sx * (d["width"] * 0.5 - 0.62), d["floor"] + 0.52, d["length"] * 0.5 + 0.02)
+		body.add_child(rl)
 	contact_monitor = true
 	max_contacts_reported = 6
 	body_shape_entered.connect(_on_body_shape_entered)
@@ -113,6 +151,13 @@ func _ready() -> void:
 	var positions := CarMesh.wheel_positions(style)
 	for i in positions.size():
 		_wheel(positions[i], i < 2, wheel_mesh)
+	for w in get_children():
+		if w is VehicleWheel3D and not w.use_as_steering:
+			_rear_wheels.append(w)
+			var sm := _make_tyre_smoke()
+			sm.position = w.position + Vector3(0, -CarMesh.wheel_radius(style) + 0.1, 0.2)
+			add_child(sm)
+			_smoke_rear.append(sm)
 
 
 func _wheel(pos: Vector3, front: bool, mesh: ArrayMesh) -> void:
@@ -175,6 +220,16 @@ func _physics_process(delta: float) -> void:
 		brake_force = max_brake * 0.5
 	if handbrake:
 		brake_force = max_brake * 2.0
+	# Handbrake lets the rear step out.
+	for w in _rear_wheels:
+		w.wheel_friction_slip = 2.5 * grip * (0.55 if handbrake and absf(v) > 3.0 else 1.0)
+	var was_braking := braking
+	var was_reversing := reversing
+	braking = brake_force > 0.0 and driving and (throttle != 0.0 or handbrake)
+	reversing = driving and v < -0.5
+	if braking != was_braking or reversing != was_reversing:
+		_update_lights()
+	_skid(delta, v, handbrake)
 
 	# Steering eases off at speed so highway lane changes aren't twitchy.
 	var speed_factor := clampf(1.0 - absf(v) / 50.0, 0.35, 1.0)
@@ -186,6 +241,60 @@ func _physics_process(delta: float) -> void:
 	# VehicleBody3D drives along its local +Z; this car's nose is -Z.
 	engine_force = -force
 	brake = brake_force
+
+
+## Slipping tyres leave marks and smoke.
+func _skid(delta: float, v: float, handbrake: bool) -> void:
+	var slip := 0.0
+	for w in _rear_wheels:
+		if w.is_in_contact():
+			slip = maxf(slip, 1.0 - w.get_skidinfo())
+	var lateral: float = absf(linear_velocity.dot(global_basis.x))
+	var hard := (handbrake and absf(v) > 3.0) or lateral > 4.0 or slip > 0.55
+	skidding = hard and absf(v) > 2.0
+	for sm in _smoke_rear:
+		sm.emitting = skidding
+	if not skidding or skid_marks == null:
+		return
+	_skid_acc += absf(v) * delta
+	if _skid_acc < 0.45:
+		return
+	_skid_acc = 0.0
+	var dir := linear_velocity
+	for w in _rear_wheels:
+		if w.is_in_contact():
+			var contact: Vector3 = w.global_position - Vector3(0, w.wheel_radius, 0)
+			skid_marks.add(contact, dir, clampf(maxf(slip, lateral / 8.0), 0.3, 1.0))
+
+
+func _make_tyre_smoke() -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = 24
+	p.lifetime = 1.1
+	p.emitting = false
+	p.local_coords = false
+	var m := ParticleProcessMaterial.new()
+	m.direction = Vector3(0, 1, 1)
+	m.spread = 35.0
+	m.initial_velocity_min = 1.0
+	m.initial_velocity_max = 2.5
+	m.gravity = Vector3(0, 0.8, 0)
+	m.scale_min = 0.3
+	m.scale_max = 0.7
+	m.color = Color(0.8, 0.8, 0.8, 0.45)
+	p.process_material = m
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.25
+	mesh.height = 0.5
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.material = mat
+	p.draw_pass_1 = mesh
+	return p
 
 
 func _on_body_shape_entered(_rid: RID, body: Node, body_shape_index: int, _local: int) -> void:

@@ -33,6 +33,7 @@ const Collectibles := preload("res://scripts/collectibles.gd")
 const Weather := preload("res://scripts/weather.gd")
 const Surfaces := preload("res://scripts/surfaces.gd")
 const SaveState := preload("res://scripts/save_state.gd")
+const SkidMarks := preload("res://scripts/skid_marks.gd")
 const AUTOSAVE_S := 20.0
 const Ortho := preload("res://scripts/ortho.gd")
 
@@ -61,6 +62,7 @@ var missions: Node = null
 var collectibles: Node3D = null
 var weather: Node3D = null
 var _autosave := AUTOSAVE_S
+var skid_marks: MultiMeshInstance3D
 var _map_name := ""
 ## Police cruisers on patrol (0 to disable the law).
 @export var police_count := 3
@@ -167,6 +169,9 @@ func _ready() -> void:
 	rig.name = "CameraRig"
 	add_child(rig)
 
+	skid_marks = SkidMarks.new()
+	skid_marks.name = "SkidMarks"
+	add_child(skid_marks)
 	car = _spawn_car("sedan", Color(0.62, 0.10, 0.09), Transform3D(Basis(Vector3.UP, builder.spawn_yaw), builder.spawn_position + Vector3.UP * 0.6))
 
 	player = PlayerScript.new()
@@ -447,8 +452,8 @@ func _setup_environment() -> void:
 	add_child(daylight)
 	daylight.setup(self)
 	daylight.night_changed.connect(func(night: bool) -> void:
-		if car != null:
-			car.set_headlights(night)
+		for c in cars:
+			c.set_headlights(night)
 		if traffic != null:
 			traffic.set_night(night))
 
@@ -490,8 +495,10 @@ func _spawn_car(style: String, color: Color, xf: Transform3D) -> VehicleBody3D:
 	c.style = style
 	c.body_color = color
 	c.driver_look_seed = player_look_seed
+	c.skid_marks = skid_marks
 	add_child(c)
 	c.global_transform = xf
+	c.set_headlights(daylight.is_night)
 	cars.append(c)
 	c.crashed.connect(func(severity: float, _p: Vector3) -> void:
 		if c == car:
