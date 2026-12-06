@@ -88,7 +88,7 @@ func _ready() -> void:
 	var jobs := HBoxContainer.new()
 	jobs.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(jobs)
-	for t in [["Delivery", "delivery"], ["Checkpoint race", "race"], ["Cancel job", ""]]:
+	for t in [["Delivery", "delivery"], ["Checkpoint race", "race"], ["Taxi", "taxi"], ["Cancel job", ""]]:
 		var b := Button.new()
 		b.text = t[0]
 		b.pressed.connect(func() -> void:

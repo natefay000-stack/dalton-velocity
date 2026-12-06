@@ -80,6 +80,8 @@ func _update_lights() -> void:
 		_reverse_mat.emission_energy_multiplier = 3.0 if reversing else 0.0
 ## Seat position for a driver model (feet on the floor), local space.
 var driver_seat := Vector3(-0.38, 0.0, -0.2)
+## A passenger model (a taxi fare) in the other front seat; null when empty.
+var passenger: Node3D = null
 
 
 func _ready() -> void:
@@ -383,6 +385,22 @@ func _make_smoke(at: Vector3) -> GPUParticles3D:
 	mesh.material = mat
 	p.draw_pass_1 = mesh
 	return p
+
+
+## Seat a passenger (humanoid look seed) or clear the seat with -1.
+func set_passenger(look_seed: int) -> void:
+	if passenger != null:
+		passenger.queue_free()
+		passenger = null
+	if look_seed < 0:
+		return
+	passenger = Humanoid.new()
+	passenger.name = "Passenger"
+	passenger.look_seed = look_seed
+	passenger.build()
+	passenger.pose_seated()
+	passenger.position = Vector3(-driver_seat.x, driver_seat.y, driver_seat.z) + Vector3(0, -0.14, 0.35)
+	add_child(passenger)
 
 
 ## Fresh bodywork and a working engine (R).

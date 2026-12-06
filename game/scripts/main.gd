@@ -235,6 +235,8 @@ func _ready() -> void:
 				missions.start_delivery()
 			elif k == "race":
 				missions.start_race()
+			elif k == "taxi":
+				missions.start_taxi()
 			else:
 				missions.cancel())
 		collectibles = Collectibles.new()

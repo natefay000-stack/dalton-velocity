@@ -1243,6 +1243,27 @@ func test_gameplay() -> void:
 		for i in 6:
 			await process_frame
 	check(done.size() == 3 and done[2][2] == false and absf(float(ms.save["best_race"]) - first_time) < 0.01, "a slower race keeps the old best")
+	# Taxi: pick a fare up by stopping beside them, drive them to a door, stop, get paid.
+	main.enter_car()
+	check(ms.start_taxi(), "taxi job finds a fare")
+	var fare_idx: int = ms.fare_walker
+	check(ms.kind == "taxi" and ms.fare_stage == "pickup" and fare_idx >= 0 and main.pedestrians.walkers[fare_idx]["held"], "the fare waits at the kerb (%s)" % ms.text)
+	var pick: Vector2 = ms.targets[0]
+	car.global_position = Vector3(pick.x, 0.6, pick.y)
+	car.linear_velocity = Vector3.ZERO
+	for i in 10:
+		await process_frame
+	check(ms.fare_stage == "dropoff" and car.passenger != null and not main.pedestrians.walkers[fare_idx]["node"].visible, "stopping beside the fare: they get in (%s)" % ms.text)
+	var drop: Vector2 = ms.targets[0]
+	check(drop.distance_to(pick) >= 200.0, "destination is a drive away (%.0f m)" % drop.distance_to(pick))
+	car.global_position = Vector3(drop.x, 0.6, drop.y)
+	car.linear_velocity = Vector3.ZERO
+	for i in 10:
+		await process_frame
+	check(done.size() == 4 and done[3][0] == "taxi" and car.passenger == null and not main.pedestrians.walkers[fare_idx]["held"] and ms.fare_total > 0, "drop-off pays the fare ($%d)" % ms.fare_total)
+	check(main.pedestrians.walkers[fare_idx]["node"].global_position.distance_to(Vector3(drop.x, 0, drop.y)) < 400.0, "the passenger walks off on the nearest path (sample map has few)")
+	main.exit_car()
+	player.global_position = main.spawn_point + Vector3.UP
 	check(ms.start_delivery() and ms.kind == "delivery", "a new job can start")
 	ms.cancel()
 	check(ms.kind == "" and not main.minimap.has_waypoint and ms._markers.is_empty(), "cancel clears the job")

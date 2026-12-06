@@ -144,7 +144,9 @@ versioned.
   one for 2.5 s and you're busted: back to the spawn, car repaired, six
   hours gone.
 - **Jobs** from the pause menu: a delivery to a front door across the
-  neighbourhood, or a five-checkpoint race along the roads, both timed,
+  neighbourhood, a five-checkpoint race along the roads, or a taxi fare
+  (stop beside the waiting passenger, they ride in the front seat, stop
+  at their door and get paid by the clock), all timed,
   with GPS and glowing 3D markers; best times and counts are saved per
   map. Twenty packages are hidden around each map; walk or drive onto one
   to collect it, and the count persists.

@@ -172,6 +172,55 @@ func _nearest_car(pos: Vector3) -> Array:
 var stats_hit := 0
 
 
+## A walker on a footway within [min_d, max_d] of `p`, or -1.
+func pick_fare(p: Vector3, min_d: float, max_d: float) -> int:
+	var best := -1
+	var best_d := INF
+	for i in walkers.size():
+		var w: Dictionary = walkers[i]
+		if w.get("held", false) or w["down"] > 0.0:
+			continue
+		var d: float = (w["node"] as Node3D).global_position.distance_to(p)
+		if d >= min_d and d <= max_d and d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+## Freeze a walker in place (waiting for, or riding in, a taxi); hidden
+## while riding.
+func hold(index: int, hidden: bool) -> void:
+	var w: Dictionary = walkers[index]
+	w["held"] = true
+	(w["node"] as Node3D).visible = not hidden
+	w["hidden"] = hidden
+
+
+## Put a held walker back on the paths at `p` (nearest footway point).
+func release(index: int, p: Vector3) -> void:
+	var w: Dictionary = walkers[index]
+	w["held"] = false
+	w["hidden"] = false
+	var best := INF
+	var best_edge: int = w["edge"]
+	var best_dist := 0.0
+	var q := Vector2(p.x, p.z)
+	for i in _edges.size():
+		var pts: PackedVector2Array = _edges[i]["pts"]
+		var d := 0.0
+		while d <= _edges[i]["length"]:
+			var at: Vector2 = _point_at(pts, d)[0]
+			var dd := at.distance_squared_to(q)
+			if dd < best:
+				best = dd
+				best_edge = i
+				best_dist = d
+			d += 3.0
+	w["edge"] = best_edge
+	w["dist"] = best_dist
+	_place(w, 0.0)
+
+
 ## A car hit this walker's body: they go down along the car's direction and
 ## lie there a while before getting up and walking on.
 func knock_down(body: Node, velocity: Vector3) -> void:
@@ -202,6 +251,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _step(w: Dictionary, delta: float) -> void:
+	if w.get("held", false):
+		if not w.get("hidden", false):
+			(w["node"] as Node3D).update_motion(delta, Vector3.ZERO, true)
+		return
 	var e: Dictionary = _edges[w["edge"]]
 	var node: Node3D = w["node"]
 	var pos: Vector3 = node.global_position
@@ -303,7 +356,7 @@ func _place(w: Dictionary, delta: float) -> void:
 	var y: float = ground.call(p.x, p.y)
 	var pos := Vector3(p.x, y, p.y)
 	var dist_to_focus := pos.distance_to(_focus)
-	node.visible = dist_to_focus < HIDE_DISTANCE
+	node.visible = dist_to_focus < HIDE_DISTANCE and not w.get("hidden", false)
 	var vel: Vector3 = Vector3(dir.x, 0.0, dir.y) * w["speed"]
 	if w["wait"] > 0.0:
 		vel = Vector3.ZERO

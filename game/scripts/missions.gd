@@ -12,6 +12,10 @@ signal cancelled
 const RACE_CHECKPOINTS := 5
 const REACH_RACE := 12.0
 const REACH_DELIVERY := 9.0
+const REACH_TAXI := 7.0
+var fare_walker := -1     # pedestrians index of the current passenger
+var fare_stage := ""      # "pickup" or "dropoff"
+var fare_total := 0       # dollars earned this session
 
 var kind := ""              # "", "delivery", "race"
 var targets: Array[Vector2] = []
@@ -56,6 +60,54 @@ func start_delivery() -> bool:
 		_refresh_text()
 		return true
 	return false
+
+
+## Taxi: a waiting fare 80-300 m away; pull up and stop beside them, then
+## drive them to a door 200-800 m on and stop again.
+func start_taxi() -> bool:
+	var peds = _main.pedestrians
+	if peds == null:
+		return false
+	var here3: Vector3 = _main.car.global_position if _main.in_car else _main.player.global_position
+	var idx: int = peds.pick_fare(here3, 80.0, 300.0)
+	if idx < 0:
+		return false
+	var wp: Vector3 = (peds.walkers[idx]["node"] as Node3D).global_position
+	_begin("taxi", [Vector2(wp.x, wp.z)])
+	fare_walker = idx
+	fare_stage = "pickup"
+	peds.hold(idx, false)
+	_target_name = _main.minimap.nearest_street(Vector2(wp.x, wp.z)) if _main.minimap != null else ""
+	_refresh_text()
+	return true
+
+
+func _taxi_dropoff() -> void:
+	var peds = _main.pedestrians
+	var doors: Array = _main._builder.door_list
+	var here := _player_pos()
+	var dest := Vector2.ZERO
+	var ok := false
+	for attempt in 80:
+		var dr: Array = doors[_rng.randi() % doors.size()]
+		var p: Vector2 = dr[0] + (dr[1] as Vector2) * 2.5
+		var d := here.distance_to(p)
+		if d >= 200.0 and d <= 800.0:
+			dest = p
+			ok = true
+			break
+	if not ok:
+		cancel()
+		return
+	peds.hold(fare_walker, true)
+	var look: int = (peds.walkers[fare_walker]["node"] as Node).get("look_seed")
+	_main.car.set_passenger(look)
+	fare_stage = "dropoff"
+	targets.clear()
+	targets.append(dest)
+	_markers.append(_make_marker(dest, true))
+	_target_name = _main.minimap.nearest_street(dest) if _main.minimap != null else ""
+	_point_gps()
 
 
 ## Five checkpoints along the roads, each 150-350 m on from the last.
@@ -107,6 +159,11 @@ func _begin(k: String, pts: Array) -> void:
 func cancel() -> void:
 	if kind == "":
 		return
+	if kind == "taxi" and fare_walker >= 0 and _main.pedestrians != null:
+		_main.car.set_passenger(-1)
+		var wn: Node3D = _main.pedestrians.walkers[fare_walker]["node"]
+		_main.pedestrians.release(fare_walker, _main.car.global_position + _main.car.global_basis.x * 2.5 if fare_stage == "dropoff" else wn.global_position)
+		fare_walker = -1
 	kind = ""
 	targets.clear()
 	for m in _markers:
@@ -132,7 +189,25 @@ func _process(delta: float) -> void:
 		m.rotate_y(delta * 0.8)
 	if _main.minimap != null and not _main.minimap.has_waypoint:
 		_point_gps()
-	var reach := REACH_RACE if kind == "race" else REACH_DELIVERY
+	var reach := REACH_RACE if kind == "race" else (REACH_TAXI if kind == "taxi" else REACH_DELIVERY)
+	# Taxi stops need the car stopped with the fare aboard or waiting.
+	if kind == "taxi":
+		var stopped: bool = _main.in_car and absf(_main.car.forward_speed()) < 1.0
+		if stopped and _player_pos().distance_to(targets[0]) < reach:
+			if fare_stage == "pickup":
+				targets.pop_front()
+				var mk: MeshInstance3D = _markers.pop_front()
+				mk.queue_free()
+				_taxi_dropoff()
+			else:
+				var peds = _main.pedestrians
+				_main.car.set_passenger(-1)
+				var tgt: Vector2 = targets[0]
+				peds.release(fare_walker, Vector3(tgt.x, 0.0, tgt.y))
+				fare_walker = -1
+				_finish()
+		_refresh_text()
+		return
 	if _player_pos().distance_to(targets[0]) < reach:
 		targets.pop_front()
 		var m: MeshInstance3D = _markers.pop_front()
@@ -159,7 +234,15 @@ func _finish() -> void:
 	text = ""
 	if _main.minimap != null:
 		_main.minimap.clear_waypoint()
-	notice = ("DELIVERED" if k == "delivery" else "RACE COMPLETE") + "  %s" % fmt(t) + ("  NEW BEST" if best else "")
+	if k == "taxi":
+		# Fare: a base plus a bonus that shrinks the longer the trip took.
+		var fare := 8 + maxi(0, 20 - int(t / 10.0))
+		fare_total += fare
+		save["fares"] = int(save.get("fares", 0)) + fare
+		SaveState.save_for(_map_name, save)
+		notice = "FARE  $%d   %s" % [fare, fmt(t)]
+	else:
+		notice = ("DELIVERED" if k == "delivery" else "RACE COMPLETE") + "  %s" % fmt(t) + ("  NEW BEST" if best else "")
 	finished.emit(k, t, best)
 
 
@@ -176,6 +259,11 @@ func _refresh_text() -> void:
 		best_s = "   best %s" % fmt(float(save["best_" + kind]))
 	if kind == "delivery":
 		text = "Delivery to %s   %s%s" % [_target_name if _target_name != "" else "the marker", fmt(elapsed), best_s]
+	elif kind == "taxi":
+		if fare_stage == "pickup":
+			text = "Taxi   pick up the fare on %s   %s" % [_target_name if _target_name != "" else "the marker", fmt(elapsed)]
+		else:
+			text = "Taxi   drop off on %s   %s" % [_target_name if _target_name != "" else "the marker", fmt(elapsed)]
 	else:
 		text = "Race   checkpoint %d/%d   %s%s" % [RACE_CHECKPOINTS - targets.size() + 1, RACE_CHECKPOINTS, fmt(elapsed), best_s]
 
